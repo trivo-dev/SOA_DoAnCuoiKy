@@ -34,6 +34,7 @@ jsonschema==4.26.0
 jsonschema-specifications==2025.9.1
 msgpack==1.2.4
 opentelemetry-api==1.45.1
+pika==1.5.1
 pillow==13.0.0
 proto-plus==1.29.0
 protobuf==7.36.2

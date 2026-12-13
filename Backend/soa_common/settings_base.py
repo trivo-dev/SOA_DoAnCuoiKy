@@ -100,3 +100,11 @@ SERVICE_REGISTRY_URL = os.environ.get('SERVICE_REGISTRY_URL', 'http://127.0.0.1:
 SERVICE_REGISTRY_TOKEN = require_env('SERVICE_REGISTRY_TOKEN')
 SERVICE_HOST = os.environ.get('SERVICE_HOST', '127.0.0.1')
 SERVICE_HEARTBEAT_SECONDS = int(os.environ.get('SERVICE_HEARTBEAT_SECONDS', '20'))
+
+# RabbitMQ và sự kiện (soa_common.messaging)
+RABBITMQ_URL = os.environ.get('RABBITMQ_URL', 'amqp://guest:guest@127.0.0.1:5672/%2F')
+EVENT_EXCHANGE = 'expensesnap.events'
+DEAD_LETTER_EXCHANGE = 'expensesnap.dlx'
+EVENT_MAX_RETRIES = int(os.environ.get('EVENT_MAX_RETRIES', '3'))
+EVENT_RETRY_DELAY_MS = int(os.environ.get('EVENT_RETRY_DELAY_MS', '5000'))
+OUTBOX_POLL_SECONDS = float(os.environ.get('OUTBOX_POLL_SECONDS', '1'))
