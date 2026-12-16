@@ -22,6 +22,7 @@ google-resumable-media==2.11.0
 googleapis-common-protos==1.76.0
 grpcio==1.85.0
 grpcio-status==1.85.0
+gunicorn==27.0.1; sys_platform != 'win32'
 h11==0.16.0
 h2==4.4.1
 hpack==4.2.0
@@ -34,6 +35,7 @@ jsonschema==4.26.0
 jsonschema-specifications==2025.9.1
 msgpack==1.2.4
 opentelemetry-api==1.45.1
+pika==1.5.1
 pillow==13.0.0
 proto-plus==1.29.0
 protobuf==7.36.2

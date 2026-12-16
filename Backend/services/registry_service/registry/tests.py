@@ -48,6 +48,19 @@ class RegistryTests(APITestCase):
         self.assertEqual(ServiceInstance.objects.count(), 1)
         self.assertEqual(ServiceInstance.objects.get().base_url, 'http://10.0.0.5:8002')
 
+    def test_accepts_docker_service_name_as_host(self):
+        response = self.register(base_url='http://receipt-service:8002')
+
+        self.assertEqual(response.status_code, status.HTTP_201_CREATED)
+
+    def test_rejects_invalid_url(self):
+        for url in ('receipt-service:8002', 'ftp://receipt-service', 'http://', 'http://a b', 'http://a:port'):
+            with self.subTest(url=url):
+                response = self.register(base_url=url)
+
+                self.assertEqual(response.status_code, status.HTTP_400_BAD_REQUEST)
+                self.assertIn('base_url', response.data)
+
     def test_expired_service_is_not_discoverable(self):
         self.register()
         ServiceInstance.objects.update(last_heartbeat=timezone.now() - timedelta(seconds=120))

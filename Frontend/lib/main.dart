@@ -5,6 +5,7 @@ import 'package:firebase_core/firebase_core.dart';
 import 'core/theme/app_theme.dart';
 import 'firebase_options.dart';
 import 'screens/login/login_screen.dart';
+import 'screens/notifications/notification_navigator.dart';
 import 'screens/home/home_screen.dart';
 import 'services/auth_service.dart';
 
@@ -28,6 +29,7 @@ class ExpenseSnapApp extends StatelessWidget {
       title: 'ExpenseSnap',
       debugShowCheckedModeBanner: false,
       theme: AppTheme.light,
+      navigatorKey: NotificationNavigator.navigatorKey,
       home: const SessionGate(),
     );
   }

@@ -8,11 +8,13 @@ param([switch]$Migrate)
 $backend = $PSScriptRoot
 $python = Join-Path $backend '.venv\Scripts\python.exe'
 
-# The registry must start first so the other services can register with it
+# The registry must start first so the other services can register with it.
+# Workers: extra manage.py commands of a service, each in its own window (they need RabbitMQ: docker start rabbitmq)
 $services = @(
     @{ Name = 'registry_service'; Port = 8010; HasDb = $true },
     @{ Name = 'auth_service'; Port = 8001; HasDb = $true },
     @{ Name = 'receipt_service'; Port = 8002; HasDb = $true },
+    @{ Name = 'notification_service'; Port = 8007; HasDb = $true; Workers = @('consume_events', 'send_reminders --loop') },
     @{ Name = 'gateway'; Port = 8000; HasDb = $false }
 )
 
@@ -26,6 +28,11 @@ foreach ($service in $services) {
     $command = "Set-Location '$dir'; `$host.UI.RawUI.WindowTitle = '$($service.Name) :$($service.Port)'; " +
         "& '$python' manage.py runserver 0.0.0.0:$($service.Port)"
     Start-Process powershell -ArgumentList '-NoExit', '-Command', $command
+    foreach ($worker in $service.Workers) {
+        $command = "Set-Location '$dir'; `$host.UI.RawUI.WindowTitle = '$($service.Name): $worker'; " +
+            "& '$python' manage.py $worker"
+        Start-Process powershell -ArgumentList '-NoExit', '-Command', $command
+    }
     Start-Sleep -Seconds 2
 }
 

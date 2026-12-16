@@ -1,7 +1,4 @@
-import 'dart:typed_data';
-
 import 'package:firebase_auth/firebase_auth.dart';
-import 'package:firebase_core/firebase_core.dart';
 import 'package:flutter/material.dart';
 import 'package:flutter/services.dart';
 import 'package:image_picker/image_picker.dart';
@@ -422,7 +419,7 @@ class _EditPersonalInfoScreenState extends State<EditPersonalInfoScreen> {
                     style: ElevatedButton.styleFrom(
                       backgroundColor: _red,
                       foregroundColor: Colors.white,
-                      disabledBackgroundColor: _red.withOpacity(0.65),
+                      disabledBackgroundColor: _red.withValues(alpha: 0.65),
                       shape: RoundedRectangleBorder(
                         borderRadius: BorderRadius.circular(6),
                       ),

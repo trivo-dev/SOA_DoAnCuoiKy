@@ -1,0 +1,14 @@
+.venv/
+.env
+.env.*
+**/__pycache__/
+**/*.pyc
+**/db.sqlite3*
+**/media/
+**/tests.py
+api_tests/
+*.ps1
+serviceAccountKey*.json
+*firebase-adminsdk*.json
+Dockerfile
+docker-compose.yml

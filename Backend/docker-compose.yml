@@ -1,0 +1,176 @@
+# Toàn bộ backend ExpenseSnap. Chạy từ thư mục gốc repo hoặc thư mục Backend:  docker compose up -d --build
+# Khóa bí mật đọc từ Backend/.env (sao chép từ .env.example). Các địa chỉ dưới đây ghi đè giá trị chạy cục bộ trong .env.
+name: expensesnap
+
+x-backend-env: &backend-env
+  SERVICE_REGISTRY_URL: http://registry-service:8010
+  RABBITMQ_URL: amqp://guest:guest@rabbitmq:5672/%2F
+  REGISTER_WITH_REGISTRY: "1"
+  RUN_MIGRATIONS: "1"
+  GOOGLE_APPLICATION_CREDENTIALS: /run/secrets/firebase.json
+
+# Phần chung của container web (gunicorn)
+x-web: &web
+  build: .
+  env_file: .env
+  init: true
+  restart: unless-stopped
+  healthcheck:
+    test: ["CMD-SHELL", "python -c \"import os, urllib.request as r; r.urlopen('http://localhost:' + os.environ['PORT'] + '/health/', timeout=3)\""]
+    interval: 15s
+    timeout: 5s
+    retries: 5
+    start_period: 60s
+    start_interval: 2s
+
+# Phần chung của container chạy nền (relay_outbox, consume_events, send_reminders)
+x-worker: &worker
+  build: .
+  env_file: .env
+  init: true
+  restart: unless-stopped
+
+# File khóa Firebase Admin, gắn chỉ-đọc. Chưa đặt FIREBASE_CREDENTIALS_FILE thì container nhận file rỗng:
+# đăng nhập trả 503, thông báo đẩy chỉ ghi log
+x-firebase-key: &firebase-key
+  type: bind
+  source: ${FIREBASE_CREDENTIALS_FILE:-./docker/firebase.empty.json}
+  target: /run/secrets/firebase.json
+  read_only: true
+  bind:
+    create_host_path: false
+
+services:
+  postgres:
+    image: postgres:16
+    restart: unless-stopped
+    environment:
+      POSTGRES_USER: expensesnap
+      POSTGRES_PASSWORD: ${POSTGRES_PASSWORD:-expensesnap}
+      # Có sẵn database cho cả các service nhóm đang làm, để không phải xóa volume khi thêm service
+      SERVICE_DATABASES: registry auth receipt expense report wallet scan notification
+    volumes:
+      - postgres-data:/var/lib/postgresql/data
+      - ./docker/init-databases.sh:/docker-entrypoint-initdb.d/init-databases.sh:ro
+    healthcheck:
+      # -h: lúc chạy script init, server tạm chỉ nghe socket nội bộ, kiểm tra qua TCP để không báo healthy quá sớm
+      test: ["CMD", "pg_isready", "-h", "127.0.0.1", "-U", "expensesnap"]
+      interval: 5s
+      timeout: 5s
+      retries: 10
+
+  rabbitmq:
+    image: rabbitmq:3-management
+    # Tên node theo hostname: cố định để dữ liệu trong volume còn dùng được sau khi tạo lại container
+    hostname: rabbitmq
+    restart: unless-stopped
+    ports:
+      - "127.0.0.1:${RABBITMQ_MANAGEMENT_PORT:-15672}:15672"
+    volumes:
+      - rabbitmq-data:/var/lib/rabbitmq
+    healthcheck:
+      test: ["CMD", "rabbitmq-diagnostics", "-q", "check_port_connectivity"]
+      interval: 10s
+      timeout: 10s
+      retries: 10
+      start_period: 30s
+
+  registry-service:
+    <<: *web
+    working_dir: /app/services/registry_service
+    environment:
+      <<: *backend-env
+      PORT: 8010
+      SERVICE_HOST: registry-service
+      DATABASE_URL: postgres://expensesnap:${POSTGRES_PASSWORD:-expensesnap}@postgres:5432/registry
+    depends_on:
+      postgres: {condition: service_healthy}
+
+  gateway:
+    <<: *web
+    working_dir: /app/services/gateway
+    ports:
+      - "${GATEWAY_PUBLIC_PORT:-8000}:8000"
+    environment:
+      <<: *backend-env
+      PORT: 8000
+      GATEWAY_PORT: 8000
+      SERVICE_HOST: gateway
+      RUN_MIGRATIONS: "0"  # gateway không có database
+    depends_on:
+      registry-service: {condition: service_healthy}
+
+  auth-service:
+    <<: *web
+    working_dir: /app/services/auth_service
+    environment:
+      <<: *backend-env
+      PORT: 8001
+      AUTH_SERVICE_PORT: 8001
+      SERVICE_HOST: auth-service
+      DATABASE_URL: postgres://expensesnap:${POSTGRES_PASSWORD:-expensesnap}@postgres:5432/auth
+    volumes:
+      - *firebase-key
+    depends_on:
+      postgres: {condition: service_healthy}
+      registry-service: {condition: service_healthy}
+
+  receipt-service:
+    <<: *web
+    working_dir: /app/services/receipt_service
+    environment:
+      <<: *backend-env
+      PORT: 8002
+      RECEIPT_SERVICE_PORT: 8002
+      SERVICE_HOST: receipt-service
+      DATABASE_URL: postgres://expensesnap:${POSTGRES_PASSWORD:-expensesnap}@postgres:5432/receipt
+    volumes:
+      - receipt-media:/app/services/receipt_service/media
+    depends_on:
+      postgres: {condition: service_healthy}
+      registry-service: {condition: service_healthy}
+
+  notification-service:
+    <<: *web
+    working_dir: /app/services/notification_service
+    environment:
+      <<: *backend-env
+      PORT: 8007
+      NOTIFICATION_SERVICE_PORT: 8007
+      SERVICE_HOST: notification-service
+      DATABASE_URL: &notification-db postgres://expensesnap:${POSTGRES_PASSWORD:-expensesnap}@postgres:5432/notification
+    depends_on:
+      postgres: {condition: service_healthy}
+      registry-service: {condition: service_healthy}
+
+  # Nhận sự kiện từ RabbitMQ, tạo thông báo và đẩy tới điện thoại
+  notification-consumer:
+    <<: *worker
+    working_dir: /app/services/notification_service
+    command: python manage.py consume_events
+    environment:
+      <<: *backend-env
+      DATABASE_URL: *notification-db
+    volumes:
+      - *firebase-key
+    depends_on:
+      notification-service: {condition: service_healthy}  # web đã migrate xong
+      rabbitmq: {condition: service_healthy}
+
+  # Nhắc ghi chép mỗi phút, dọn thông báo quá 30 ngày mỗi ngày một lần
+  notification-scheduler:
+    <<: *worker
+    working_dir: /app/services/notification_service
+    command: python manage.py send_reminders --loop
+    environment:
+      <<: *backend-env
+      DATABASE_URL: *notification-db
+    volumes:
+      - *firebase-key
+    depends_on:
+      notification-service: {condition: service_healthy}
+
+volumes:
+  postgres-data:
+  rabbitmq-data:
+  receipt-media:
