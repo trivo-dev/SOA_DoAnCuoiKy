@@ -7,6 +7,7 @@ import 'edit_personal_info_screen.dart';
 import 'security_screen.dart';
 import '../login/login_screen.dart';
 import '../receipt_capture/receipt_capture_screen.dart';
+import '../reminder_settings/reminder_settings_screen.dart';
 
 class ProfileScreen extends StatefulWidget {
   const ProfileScreen({super.key});
@@ -37,6 +38,10 @@ class _ProfileScreenState extends State<ProfileScreen> {
       ScaffoldMessenger.of(context)
           .showSnackBar(const SnackBar(content: Text('Mật khẩu đã được cập nhật thành công.')));
     }
+  }
+
+  void _openReminderSettings() {
+    Navigator.of(context).push(MaterialPageRoute<void>(builder: (_) => const ReminderSettingsScreen()));
   }
 
   void _comingSoon() {
@@ -227,7 +232,7 @@ class _ProfileScreenState extends State<ProfileScreen> {
                           ? Image.network(
                               photo,
                               fit: BoxFit.cover,
-                              errorBuilder: (_, __, ___) => const Icon(Icons.person, color: grey, size: 35),
+                              errorBuilder: (_, _, _) => const Icon(Icons.person, color: grey, size: 35),
                             )
                           : const Icon(Icons.person, color: grey, size: 35),
                     ),
@@ -342,7 +347,7 @@ class _ProfileScreenState extends State<ProfileScreen> {
             ),
           ),
           _settingItem(Icons.person_outline, 'Chỉnh sửa thông tin', onTap: _editPersonalInfo),
-          _settingItem(Icons.notifications_none, 'Nhắc nhở ghi chép', trailing: '21:00 Hằng ngày'),
+          _settingItem(Icons.notifications_none, 'Nhắc nhở ghi chép', onTap: _openReminderSettings),
           _settingItem(
             Icons.cloud_download_outlined,
             'Xuất dữ liệu hóa đơn',

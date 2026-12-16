@@ -3,13 +3,23 @@ import 'package:google_sign_in/google_sign_in.dart';
 
 import 'api_exception.dart';
 import 'auth_service.dart';
+import 'push_service.dart';
 
 class LoginService {
-  LoginService({AuthService? authService}) : _authService = authService ?? AuthService();
+  LoginService({
+    AuthService? authService,
+    FirebaseAuth? firebaseAuth,
+    GoogleSignIn? googleSignIn,
+    PushService? pushService,
+  }) : _authService = authService ?? AuthService(),
+       _auth = firebaseAuth ?? FirebaseAuth.instance,
+       _googleSignIn = googleSignIn ?? GoogleSignIn.instance,
+       _pushService = pushService ?? PushService.instance;
 
-  final FirebaseAuth _auth = FirebaseAuth.instance;
-  final GoogleSignIn _googleSignIn = GoogleSignIn.instance;
+  final FirebaseAuth _auth;
+  final GoogleSignIn _googleSignIn;
   final AuthService _authService;
+  final PushService _pushService;
 
   // Đăng nhập bằng Email và Mật khẩu
   Future<UserCredential> loginWithEmail({required String email, required String password}) async {
@@ -57,6 +67,8 @@ class LoginService {
 
   // Đăng xuất (cả Firebase lẫn phiên backend)
   Future<void> logout() async {
+    // Hủy nhận thông báo trên thiết bị này trước, vì cần JWT của phiên đang đăng nhập
+    await _pushService.stop();
     await _authService.signOut();
     await _googleSignIn.signOut();
   }

@@ -1,4 +1,9 @@
+import logging
+from concurrent.futures import ThreadPoolExecutor
+from contextvars import copy_context
+
 import requests
+from django.conf import settings
 from django.http import HttpResponse, JsonResponse
 from django.views.decorators.csrf import csrf_exempt
 from drf_spectacular.utils import extend_schema, inline_serializer
@@ -8,6 +13,8 @@ from rest_framework.views import APIView
 
 from routing.client import call_service
 from soa_common.registry_client import ServiceUnavailable, list_services
+
+logger = logging.getLogger(__name__)
 
 # Header chỉ có ý nghĩa với một kết nối, không được chuyển tiếp nguyên trạng (RFC 9110)
 HOP_BY_HOP_HEADERS = {
@@ -43,7 +50,11 @@ def proxy(request, service_name):
 
 
 class OverviewView(APIView):
-    """API tổng hợp (Composability): ghép thông tin người dùng từ auth-service và thống kê từ receipt-service."""
+    """API tổng hợp cho màn hình chính (Composability, FR-10): gọi song song auth-service và các OVERVIEW_SOURCES.
+
+    Service nào lỗi, quá thời gian hoặc chưa chạy thì phần của nó là null và tên service nằm trong `degraded`
+    (NFR-11). Riêng auth-service là bắt buộc: lỗi của nó (401, 503) được trả thẳng cho client.
+    """
 
     @extend_schema(
         responses=inline_serializer(
@@ -58,25 +69,57 @@ class OverviewView(APIView):
                 'receipts': inline_serializer('OverviewReceipts', {
                     'total': serializers.IntegerField(),
                     'today': serializers.IntegerField(),
-                }),
+                }, allow_null=True),
+                'summary': serializers.DictField(allow_null=True),
+                'wallets': serializers.DictField(allow_null=True),
+                'notifications': inline_serializer('OverviewNotifications', {
+                    'unread': serializers.IntegerField(),
+                }, allow_null=True),
+                'degraded': serializers.ListField(child=serializers.CharField()),
             },
         )
     )
     def get(self, request):
-        results = {}
-        for key, service_name, path in [
-            ('user', 'auth-service', '/api/auth/me/'),
-            ('receipts', 'receipt-service', '/api/receipts/stats/'),
-        ]:
-            try:
-                upstream = call_service(service_name, 'GET', path, request)
-            except (ServiceUnavailable, requests.RequestException):
-                return unavailable_response(service_name)
-            if upstream.status_code != status.HTTP_200_OK:
-                # Ví dụ token hết hạn: trả nguyên lỗi của service cho client
-                return to_django_response(upstream)
-            results[key] = upstream.json()
-        return Response(results)
+        with ThreadPoolExecutor(max_workers=len(settings.OVERVIEW_SOURCES) + 1) as executor:
+            def submit(function, *args):
+                # Luồng mới không thừa hưởng contextvars, phải chép sang để giữ X-Request-Id
+                return executor.submit(copy_context().run, function, *args)
+
+            profile = submit(self._call, request, 'auth-service', '/api/auth/me/')
+            parts = [
+                (key, service_name, submit(self._fetch_part, request, service_name, path))
+                for key, service_name, path in settings.OVERVIEW_SOURCES
+            ]
+
+        try:
+            upstream = profile.result()
+        except (ServiceUnavailable, requests.RequestException):
+            return unavailable_response('auth-service')
+        if upstream.status_code != status.HTTP_200_OK:
+            # Ví dụ token hết hạn: trả nguyên lỗi của auth-service cho client
+            return to_django_response(upstream)
+
+        results = {'user': upstream.json()}
+        degraded = []
+        for key, service_name, part in parts:
+            results[key] = part.result()
+            if results[key] is None:
+                degraded.append(service_name)
+        return Response({**results, 'degraded': degraded})
+
+    @staticmethod
+    def _call(request, service_name, path):
+        return call_service(service_name, 'GET', path, request, timeout=settings.OVERVIEW_TIMEOUT_SECONDS)
+
+    def _fetch_part(self, request, service_name, path):
+        """Dữ liệu JSON của một service, hoặc None khi không lấy được."""
+        try:
+            upstream = self._call(request, service_name, path)
+            upstream.raise_for_status()
+            return upstream.json()
+        except (ServiceUnavailable, requests.RequestException) as error:
+            logger.warning('overview thiếu phần của %s: %r', service_name, error)
+            return None
 
 
 class ServiceCatalogView(APIView):

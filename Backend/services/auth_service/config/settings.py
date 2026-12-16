@@ -8,7 +8,7 @@ BASE_DIR = Path(__file__).resolve().parent.parent
 sys.path.append(str(BASE_DIR.parent.parent))
 
 from soa_common.settings_base import *  # noqa: E402,F401,F403
-from soa_common.settings_base import COMMON_APPS, REST_FRAMEWORK, env_bool  # noqa: E402
+from soa_common.settings_base import COMMON_APPS, REST_FRAMEWORK, database_config, env_bool  # noqa: E402
 
 SERVICE_NAME = 'auth-service'
 SERVICE_DESCRIPTION = 'Đăng ký, đăng nhập, làm mới token và xem thông tin người dùng.'
@@ -22,12 +22,7 @@ INSTALLED_APPS = COMMON_APPS + [
     'accounts',
 ]
 
-DATABASES = {
-    'default': {
-        'ENGINE': 'django.db.backends.sqlite3',
-        'NAME': BASE_DIR / 'db.sqlite3',
-    }
-}
+DATABASES = database_config(BASE_DIR)
 
 AUTH_PASSWORD_VALIDATORS = [
     {'NAME': 'django.contrib.auth.password_validation.UserAttributeSimilarityValidator'},

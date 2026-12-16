@@ -1,0 +1,6 @@
+# Điểm vào để chạy từ thư mục gốc repo:  docker compose up -d --build
+# Định nghĩa đầy đủ nằm ở Backend/docker-compose.yml, cạnh Backend/.env, nên biến ${...} được đọc từ chính file .env đó.
+name: expensesnap
+
+include:
+  - Backend/docker-compose.yml

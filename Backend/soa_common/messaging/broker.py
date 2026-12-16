@@ -2,6 +2,7 @@
 
 import pika
 from django.conf import settings
+from pika.exceptions import AMQPConnectionError
 
 PERSISTENT = pika.DeliveryMode.Persistent
 
@@ -11,7 +12,12 @@ def connect():
     params.heartbeat = 60
     params.blocked_connection_timeout = 30
     params.client_properties = {'connection_name': settings.SERVICE_NAME}
-    return pika.BlockingConnection(params)
+    try:
+        return pika.BlockingConnection(params)
+    except OSError as error:
+        # Không phân giải được tên host (vd container rabbitmq đang tắt): pika ném lỗi socket thay vì AMQPError,
+        # đổi về AMQPError để relay và consumer vào nhánh kết nối lại thay vì dừng hẳn
+        raise AMQPConnectionError(error) from error
 
 
 def declare_exchanges(channel):

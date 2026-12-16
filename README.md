@@ -4,8 +4,8 @@
 
 ## Công nghệ
 
-- **Frontend:** Flutter / Dart, Firebase Auth (email/mật khẩu, Google), Firestore và Firebase Storage (hồ sơ cá nhân)
-- **Backend:** Python, Django, Django REST Framework, Simple JWT, Firebase Admin. Kiến trúc **SOA**, xem [docs/ARCHITECTURE_SOA.md](docs/ARCHITECTURE_SOA.md)
+- **Frontend:** Flutter / Dart, Firebase Auth (email/mật khẩu, Google), Firestore và Firebase Storage (hồ sơ cá nhân), Firebase Cloud Messaging (thông báo đẩy)
+- **Backend:** Python, Django, Django REST Framework, Simple JWT, Firebase Admin, RabbitMQ, PostgreSQL (Docker) hoặc SQLite (chạy cục bộ). Kiến trúc **SOA**, xem [docs/ARCHITECTURE_SOA.md](docs/ARCHITECTURE_SOA.md)
 
 ## Cấu trúc dự án
 
@@ -13,24 +13,31 @@
 ExpenseSnap/
 ├── Backend/
 │   ├── soa_common/            # Thư viện dùng chung: settings nền, registry client, Firebase, /health/
+│   │   └── messaging/         # Phát và nhận sự kiện qua RabbitMQ (có README riêng)
 │   ├── services/
 │   │   ├── gateway/           # :8000 – điểm vào duy nhất của app
 │   │   ├── auth_service/      # :8001 – tài khoản, JWT, quên mật khẩu
 │   │   ├── receipt_service/   # :8002 – ảnh hóa đơn
+│   │   ├── notification_service/ # :8007 – hộp thư, thông báo đẩy, nhắc ghi chép
 │   │   └── registry_service/  # :8010 – danh bạ service
-│   ├── run_services.ps1       # Khởi động cả 4 service
+│   ├── docker-compose.yml     # Toàn bộ backend trong Docker
+│   ├── run_services.ps1       # Khởi động từng service trong một cửa sổ, không cần Docker
 │   └── requirements.txt
 ├── Frontend/
 │   ├── lib/                   # Mã nguồn Flutter
 │   ├── test/
 │   └── run_app.ps1            # Chạy app trên mọi thiết bị (tự cấu hình adb reverse)
+├── docker-compose.yml         # Gọi tới Backend/docker-compose.yml
 └── docs/
 ```
+
+Bốn service `expense` (8003), `report` (8004), `wallet` (8005), `scan` (8006) đang được các thành viên khác phát triển. Gateway đã có sẵn đường dẫn tới chúng và trả `503` cho tới khi chúng chạy.
 
 ## Yêu cầu
 
 - Python 3.12 trở lên (nhóm đang dùng 3.14)
 - Flutter 3.47, Android SDK (có `platform-tools`)
+- Docker Desktop (chạy toàn bộ backend, hoặc chỉ RabbitMQ khi chạy cục bộ)
 - Quyền truy cập Firebase project `expensesnap-bae4d`
 
 ## Cài đặt lần đầu
@@ -53,6 +60,7 @@ Nếu PowerShell báo *"running scripts is disabled"*: chạy `Set-ExecutionPoli
 |------|---------|
 | `DJANGO_SECRET_KEY`, `JWT_SIGNING_KEY`, `SERVICE_REGISTRY_TOKEN` | Ba chuỗi ngẫu nhiên khác nhau: `python -c "import secrets; print(secrets.token_urlsafe(48))"` |
 | `GOOGLE_APPLICATION_CREDENTIALS` | Đường dẫn file key Firebase Admin (Firebase Console → Project settings → Service accounts → Generate new private key). Để file **ngoài** repo, **không commit**. |
+| `FIREBASE_CREDENTIALS_FILE` | Chỉ cần khi chạy Docker: cùng đường dẫn với dòng trên, để gắn file key vào container |
 | `EMAIL_HOST_USER`, `EMAIL_HOST_PASSWORD`, `DEFAULT_FROM_EMAIL` | Gmail và App Password, dùng gửi OTP quên mật khẩu |
 
 ### 2. Frontend
@@ -70,18 +78,47 @@ Muốn **đăng nhập Google** trên máy của mình thì thêm SHA-1 debug c�
 keytool -list -v -alias androiddebugkey -keystore "$env:USERPROFILE\.android\debug.keystore" -storepass android -keypass android
 ```
 
+### 3. Thông báo đẩy (Firebase Cloud Messaging)
+
+Ngoài `google-services.json` và file key Firebase Admin ở trên, cần làm một lần cho cả project:
+
+1. Firebase Console → Project settings → **Cloud Messaging**: kiểm tra *Firebase Cloud Messaging API (V1)* ở trạng thái **Enabled**. Nếu chưa, bấm menu ⋮ → Manage API in Google Cloud Console → **Enable**.
+2. Dùng máy ảo thì chọn image có **Google Play**, vì FCM cần Google Play services.
+3. Đăng nhập app và bấm **Cho phép** khi app xin quyền thông báo (Android 13 trở lên).
+
+Thử nhanh khi backend đang chạy: `python manage.py send_reminders` trong `Backend/services/notification_service` gửi lời nhắc cho tài khoản chưa có khoản chi hôm nay và đã qua giờ nhắc (mặc định 21:00, đổi được trong app: Cá nhân → Nhắc nhở ghi chép).
+
+Hiện chỉ hỗ trợ Android. iOS cần thêm APNs key và bật Push Notifications trong Xcode; web cần khóa VAPID. Trên các nền tảng đó hộp thư trong app vẫn dùng được.
+
 ## Chạy hằng ngày
 
-**Terminal 1 – backend:**
+### Cách 1 – Docker Compose
 
 ```powershell
+docker stop rabbitmq          # nếu đang chạy container RabbitMQ riêng, vì trùng cổng 15672
+docker compose up -d --build  # ở thư mục gốc repo
+docker compose ps             # mọi service web phải "healthy"
+```
+
+- Gồm PostgreSQL (mỗi service một database), RabbitMQ, các service và tiến trình nền. Migration tự chạy khi container khởi động.
+- Chỉ mở ra ngoài gateway <http://127.0.0.1:8000> và trang quản trị RabbitMQ <http://127.0.0.1:15672> (guest/guest, chỉ từ máy này).
+- Xem log: `docker compose logs -f gateway notification-consumer`. Dừng: `docker compose down`, thêm `-v` để xóa luôn dữ liệu.
+- Sửa `Backend/.env` xong thì chạy lại `docker compose up -d`.
+- Dữ liệu trong Docker tách biệt với `db.sqlite3` khi chạy bằng script.
+
+### Cách 2 – Từng cửa sổ PowerShell
+
+```powershell
+docker start rabbitmq         # lần đầu: docker run -d --name rabbitmq -p 5672:5672 -p 15672:15672 rabbitmq:3-management
 cd Backend
 .\run_services.ps1            # thêm -Migrate khi lần đầu chạy hoặc khi có model mới
 ```
 
-Script mở 4 cửa sổ, mỗi service một cửa sổ. Kiểm tra: <http://127.0.0.1:8000/api/services/> phải có 3 service ở trạng thái `UP`. Sửa `.env` thì phải đóng 4 cửa sổ và chạy lại.
+Script mở mỗi service một cửa sổ, cộng hai cửa sổ tiến trình nền của notification-service (`consume_events`, `send_reminders --loop`). Sửa `.env` thì phải đóng các cửa sổ và chạy lại. Hai cách dùng chung cổng 8000 nên không chạy cùng lúc.
 
-**Terminal 2 – app:**
+Với cả hai cách, <http://127.0.0.1:8000/api/services/> phải có 4 service ở trạng thái `UP`.
+
+### Chạy app
 
 ```powershell
 cd Frontend
@@ -106,12 +143,21 @@ Xác thực bằng header `Authorization: Bearer <access>`. Hợp đồng đầy
 | GET / POST | `/api/receipts/` | Danh sách / upload ảnh hóa đơn (multipart, trường `image`, tối đa 10MB) |
 | GET / DELETE | `/api/receipts/<id>/` | Xem / xóa ảnh hóa đơn |
 | GET | `/api/receipts/stats/` | Số hóa đơn tổng và hôm nay |
-| GET | `/api/overview/` | API tổng hợp: thông tin người dùng + thống kê hóa đơn |
+| POST | `/api/devices/` | Đăng ký thiết bị nhận thông báo đẩy (`fcm_token`, `platform`: `android`/`ios`/`web`) |
+| DELETE | `/api/devices/<token>/` | Hủy thiết bị khi đăng xuất |
+| GET | `/api/notifications/?unread=&page=` | Hộp thư 30 ngày gần nhất, 20 mục mỗi trang |
+| GET | `/api/notifications/unread-count/` | Số thông báo chưa đọc |
+| POST | `/api/notifications/<id>/read/` · `read-all/` | Đánh dấu đã đọc một / tất cả |
+| GET / PUT | `/api/reminder-settings/` | Giờ nhắc ghi chép, bật/tắt, các loại thông báo không muốn nhận |
+| GET | `/api/overview/` | API tổng hợp cho màn hình chính. Service nào hỏng thì phần đó là `null` và có tên trong `degraded` |
 | GET | `/api/services/` | Danh mục service đang chạy |
 
 ## Kiểm thử
 
 ```powershell
+# Backend: thư viện dùng chung (chạy trong Backend/; hai test RabbitMQ tự bỏ qua nếu không có broker)
+python -m django test soa_common --settings=soa_common.messaging.test_settings
+
 # Backend: chạy trong từng thư mục Backend/services/<service>/
 python manage.py test
 
@@ -128,7 +174,10 @@ flutter test
 | Đăng nhập/đăng ký xong bị đăng xuất ngay | Đọc thông báo cuối màn hình. Thường do thiếu file key Firebase, backend chưa chạy, hoặc chưa `adb reverse` |
 | *"Token used too early … clock"* | Đồng hồ máy chạy backend bị lệch: bật Settings → Time & language → Set time automatically → Sync now |
 | *"Không kết nối được máy chủ"* | Backend chưa chạy, hoặc thiếu `adb reverse` (dùng `run_app.ps1`) |
-| *"Dịch vụ … tạm thời không khả dụng"* | Một trong 4 cửa sổ service bị tắt hoặc đang báo lỗi |
+| *"Dịch vụ … tạm thời không khả dụng"* | Service đó chưa chạy hoặc đang báo lỗi (`docker compose ps`, hoặc xem cửa sổ của nó). Vừa khởi động thì chờ tối đa 20 giây để service đăng ký với registry |
+| `docker compose up` báo *port is already allocated* | Container `rabbitmq` riêng hoặc `run_services.ps1` đang chạy. Tắt đi, hoặc đổi `GATEWAY_PUBLIC_PORT`, `RABBITMQ_MANAGEMENT_PORT` trong `Backend/.env` |
+| Có thông báo trong hộp thư nhưng điện thoại không rung | Xem log `notification-consumer`: *"Chưa cấu hình Firebase"* là thiếu file key. Không có dòng nào thì app chưa đăng ký được thiết bị |
+| Không có thông báo nào | Xem queue tại <http://127.0.0.1:15672>: sự kiện nằm trong `notification-service.dead` là sai hợp đồng, lý do có trong log của consumer |
 | Google: `[16] Account reauth failed` | Chưa thêm SHA-1 của máy vào Firebase |
 | `flutter run` không thấy điện thoại | `adb devices`. Nếu `unauthorized` thì bấm Cho phép trên điện thoại; nếu `offline` thì `adb kill-server` rồi cắm lại cáp |
 

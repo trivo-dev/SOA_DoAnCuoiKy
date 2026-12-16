@@ -6,6 +6,7 @@ Biến môi trường đọc từ Backend/.env (xem .env.example).
 import os
 from datetime import timedelta
 from pathlib import Path
+from urllib.parse import unquote, urlsplit
 
 from django.core.exceptions import ImproperlyConfigured
 from dotenv import load_dotenv
@@ -30,6 +31,29 @@ def require_env(name):
     return value
 
 
+def database_config(base_dir):
+    """DATABASES của một service: PostgreSQL nếu có DATABASE_URL (Docker Compose), không thì SQLite riêng của service.
+
+    DATABASE_URL khác nhau ở mỗi service nên chỉ đặt trong từng container, không đặt trong Backend/.env dùng chung.
+    """
+    url = os.environ.get('DATABASE_URL')
+    if not url:
+        return {'default': {'ENGINE': 'django.db.backends.sqlite3', 'NAME': base_dir / 'db.sqlite3'}}
+    parts = urlsplit(url)
+    if parts.scheme not in ('postgres', 'postgresql'):
+        raise ImproperlyConfigured('DATABASE_URL phải có dạng postgres://user:password@host:port/database')
+    return {
+        'default': {
+            'ENGINE': 'django.db.backends.postgresql',
+            'NAME': unquote(parts.path.lstrip('/')),
+            'USER': unquote(parts.username or ''),
+            'PASSWORD': unquote(parts.password or ''),
+            'HOST': parts.hostname or '',
+            'PORT': parts.port or 5432,
+        }
+    }
+
+
 SECRET_KEY = require_env('DJANGO_SECRET_KEY')
 DEBUG = env_bool('DJANGO_DEBUG')
 ALLOWED_HOSTS = env_list('DJANGO_ALLOWED_HOSTS', '127.0.0.1,localhost')
@@ -43,6 +67,7 @@ COMMON_APPS = [
 
 # Không có SessionMiddleware: mọi service đều phi trạng thái (Statelessness), xác thực bằng JWT trong từng request
 MIDDLEWARE = [
+    'soa_common.request_id.RequestIdMiddleware',
     'django.middleware.security.SecurityMiddleware',
     'django.middleware.common.CommonMiddleware',
 ]
@@ -59,6 +84,27 @@ TEMPLATES = [
 WSGI_APPLICATION = 'config.wsgi.application'
 ROOT_URLCONF = 'config.urls'
 DEFAULT_AUTO_FIELD = 'django.db.models.BigAutoField'
+
+# Mỗi dòng log mang tên service và X-Request-Id: tìm theo request_id thấy được toàn bộ đường đi của một yêu cầu (NFR-14)
+LOG_LEVEL = os.environ.get('LOG_LEVEL', 'INFO')
+LOGGING = {
+    'version': 1,
+    'disable_existing_loggers': False,
+    'filters': {'request_id': {'()': 'soa_common.request_id.RequestIdLogFilter'}},
+    'formatters': {
+        'default': {'format': '%(asctime)s %(levelname)s [%(service)s] [%(request_id)s] %(name)s: %(message)s'},
+    },
+    'handlers': {
+        'console': {'class': 'logging.StreamHandler', 'filters': ['request_id'], 'formatter': 'default'},
+    },
+    'root': {'handlers': ['console'], 'level': 'WARNING'},
+    'loggers': {
+        'django': {'handlers': ['console'], 'level': 'INFO', 'propagate': False},
+        'soa_common': {'level': LOG_LEVEL},
+        # pika ghi nhiều dòng ERROR mỗi lần kết nối hỏng, trong khi relay và consumer đã tự ghi lỗi đó
+        'pika': {'level': 'CRITICAL'},
+    },
+}
 
 LANGUAGE_CODE = 'vi'
 TIME_ZONE = 'Asia/Ho_Chi_Minh'
@@ -100,6 +146,11 @@ SERVICE_REGISTRY_URL = os.environ.get('SERVICE_REGISTRY_URL', 'http://127.0.0.1:
 SERVICE_REGISTRY_TOKEN = require_env('SERVICE_REGISTRY_TOKEN')
 SERVICE_HOST = os.environ.get('SERVICE_HOST', '127.0.0.1')
 SERVICE_HEARTBEAT_SECONDS = int(os.environ.get('SERVICE_HEARTBEAT_SECONDS', '20'))
+# runserver luôn tự đăng ký. Chạy bằng WSGI server khác (gunicorn trong Docker) thì bật biến này
+REGISTER_WITH_REGISTRY = env_bool('REGISTER_WITH_REGISTRY')
+# Service phải nhận được request gửi tới địa chỉ mà chính nó đăng ký với registry
+if SERVICE_HOST not in ALLOWED_HOSTS:
+    ALLOWED_HOSTS.append(SERVICE_HOST)
 
 # RabbitMQ và sự kiện (soa_common.messaging)
 RABBITMQ_URL = os.environ.get('RABBITMQ_URL', 'amqp://guest:guest@127.0.0.1:5672/%2F')

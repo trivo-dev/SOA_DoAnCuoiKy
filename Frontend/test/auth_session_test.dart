@@ -4,10 +4,8 @@ import 'package:frontend/models/app_user.dart';
 import 'package:frontend/services/auth_service.dart';
 
 class _FakeFirebaseAuth implements FirebaseAuth {
-  _FakeFirebaseAuth({this.currentUser});
-
   @override
-  final User? currentUser;
+  User? get currentUser => null;
 
   int signOutCalls = 0;
 

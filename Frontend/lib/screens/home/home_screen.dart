@@ -3,6 +3,9 @@ import 'package:flutter/material.dart';
 import 'package:firebase_auth/firebase_auth.dart';
 
 import '../../core/theme/app_theme.dart';
+import '../../services/push_service.dart';
+import '../../widgets/notification_bell.dart';
+import '../notifications/notification_navigator.dart';
 import '../receipt_capture/receipt_capture_screen.dart';
 import '../profile/profile_screen.dart';
 
@@ -30,6 +33,13 @@ class _HomeScreenState extends State<HomeScreen> {
     'Thống kê',
     'Cá nhân',
   ];
+
+  @override
+  void initState() {
+    super.initState();
+    // Chỉ tới được màn hình này khi đã đăng nhập, nên đây là lúc đăng ký nhận thông báo đẩy
+    PushService.instance.start(onOpened: NotificationNavigator.openPush);
+  }
 
   // Mở chức năng chụp hóa đơn 
   void _openReceiptCapture() {
@@ -165,7 +175,7 @@ class _HomeScreenState extends State<HomeScreen> {
               ),
             ],
           ),
-          const SizedBox(width: 10),
+          const NotificationBell(onOpenPush: NotificationNavigator.openPush),
           InkWell(
             onTap: _openProfile,
             borderRadius: BorderRadius.circular(30),
