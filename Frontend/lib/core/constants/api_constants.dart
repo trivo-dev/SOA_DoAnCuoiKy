@@ -14,6 +14,9 @@ class ApiConstants {
   static const String passwordResetVerify = '/api/auth/password-reset/verify/';
   static const String passwordResetComplete = '/api/auth/password-reset/complete/';
   static const String receipts = '/api/receipts/';
+  static const String expenses = '/api/expenses/';
+  static const String categories = '/api/categories/';
+  static const String wallets = '/api/wallets/';
   static const String devices = '/api/devices/';
   static const String notifications = '/api/notifications/';
   static const String notificationsUnreadCount = '/api/notifications/unread-count/';

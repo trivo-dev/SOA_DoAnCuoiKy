@@ -6,6 +6,8 @@ import '../../core/theme/app_theme.dart';
 import '../../services/push_service.dart';
 import '../../widgets/notification_bell.dart';
 import '../notifications/notification_navigator.dart';
+import '../expenses/expense_form_screen.dart';
+import '../expenses/expense_list_screen.dart';
 import '../receipt_capture/receipt_capture_screen.dart';
 import '../profile/profile_screen.dart';
 
@@ -58,6 +60,19 @@ class _HomeScreenState extends State<HomeScreen> {
     );
   }
 
+  void _openExpenses() {
+    setState(() => _selectedIndex = 1);
+    Navigator.of(context)
+        .push(MaterialPageRoute(builder: (_) => const ExpenseListScreen()))
+        .then((_) {
+          if (mounted) setState(() => _selectedIndex = 0);
+        });
+  }
+
+  void _openExpenseForm() {
+    Navigator.of(context).push(MaterialPageRoute(builder: (_) => const ExpenseFormScreen()));
+  }
+
   void _onTabSelected(int index) {
     if (index == 2) {
       _openReceiptCapture();
@@ -65,6 +80,10 @@ class _HomeScreenState extends State<HomeScreen> {
     }
     if (index == 4) {
       _openProfile();
+      return;
+    }
+    if (index == 1) {
+      _openExpenses();
       return;
     }
     if (index == 0) {
@@ -590,15 +609,7 @@ class _HomeScreenState extends State<HomeScreen> {
     return SizedBox(
       width: double.infinity,
       child: OutlinedButton.icon(
-        onPressed: () {
-          ScaffoldMessenger.of(context).showSnackBar(
-            const SnackBar(
-              content: Text(
-                'Chức năng nhập tay sẽ được kết nối sau.',
-              ),
-            ),
-          );
-        },
+        onPressed: _openExpenseForm,
         icon: const Icon(
           Icons.add_circle_outline,
           size: 16,
