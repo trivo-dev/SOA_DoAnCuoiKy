@@ -31,7 +31,7 @@ ExpenseSnap/
 └── docs/
 ```
 
-Bốn service `expense` (8003), `report` (8004), `wallet` (8005), `scan` (8006) đang được các thành viên khác phát triển. Gateway đã có sẵn đường dẫn tới chúng và trả `503` cho tới khi chúng chạy.
+Các service `expense` (8003), `report` (8004) và `scan` (8006) đang được phát triển. `wallet-service` (8005) quản lý ví, khoản thu, chuyển ví, sổ cái và tham gia saga chi tiêu qua RabbitMQ.
 
 ## Yêu cầu
 
@@ -103,6 +103,7 @@ docker compose ps             # mọi service web phải "healthy"
 - Gồm PostgreSQL (mỗi service một database), RabbitMQ, các service và tiến trình nền. Migration tự chạy khi container khởi động.
 - Chỉ mở ra ngoài gateway <http://127.0.0.1:8000> và trang quản trị RabbitMQ <http://127.0.0.1:15672> (guest/guest, chỉ từ máy này).
 - Xem log: `docker compose logs -f gateway notification-consumer`. Dừng: `docker compose down`, thêm `-v` để xóa luôn dữ liệu.
+- Đối soát sổ cái Wallet: `docker compose exec wallet-service python manage.py reconcile_wallets`; thêm `--repair` để ghi bút toán điều chỉnh bất biến.
 - Sửa `Backend/.env` xong thì chạy lại `docker compose up -d`.
 - Dữ liệu trong Docker tách biệt với `db.sqlite3` khi chạy bằng script.
 
@@ -143,6 +144,13 @@ Xác thực bằng header `Authorization: Bearer <access>`. Hợp đồng đầy
 | GET / POST | `/api/receipts/` | Danh sách / upload ảnh hóa đơn (multipart, trường `image`, tối đa 10MB) |
 | GET / DELETE | `/api/receipts/<id>/` | Xem / xóa ảnh hóa đơn |
 | GET | `/api/receipts/stats/` | Số hóa đơn tổng và hôm nay |
+| GET / POST | `/api/wallets/` | Danh sách ví (tự tạo ví Tiền mặt mặc định) / tạo ví (`name`, `type`, `opening_balance`, `note`; kết nối trình diễn dùng `connection_provider`, `connection_identifier` đã che và `is_demo_connection`) |
+| GET | `/api/wallets/account/` | ID tài khoản hiện tại để nhận chuyển tiền nội bộ |
+| GET / PATCH / DELETE | `/api/wallets/<id>/` | Xem, sửa thông tin và số dư (ghi sổ điều chỉnh), lưu trữ ví |
+| GET | `/api/wallets/summary/` | Tổng số dư và số ví đang hoạt động |
+| GET | `/api/wallets/<id>/ledger/` | Sổ cái của ví |
+| GET / POST | `/api/incomes/` | Danh sách / ghi khoản thu (`wallet_id`, `amount`, `description`, `idempotency_key`) |
+| GET / POST | `/api/transfers/` | Danh sách / chuyển tiền (`source_wallet_id`, `destination_wallet_id`, `amount`, `note`, `idempotency_key`; thêm `recipient_user_id` cho tài khoản khác) |
 | POST | `/api/devices/` | Đăng ký thiết bị nhận thông báo đẩy (`fcm_token`, `platform`: `android`/`ios`/`web`) |
 | DELETE | `/api/devices/<token>/` | Hủy thiết bị khi đăng xuất |
 | GET | `/api/notifications/?unread=&page=` | Hộp thư 30 ngày gần nhất, 20 mục mỗi trang |
