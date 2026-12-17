@@ -1,8 +1,13 @@
 
+import 'dart:async';
+
 import 'package:flutter/material.dart';
 import 'package:firebase_auth/firebase_auth.dart';
 
 import '../../core/theme/app_theme.dart';
+import '../../models/expense.dart';
+import '../../services/api_exception.dart';
+import '../../services/expense_service.dart';
 import '../../services/push_service.dart';
 import '../../widgets/notification_bell.dart';
 import '../notifications/notification_navigator.dart';
@@ -20,6 +25,14 @@ class HomeScreen extends StatefulWidget {
 
 class _HomeScreenState extends State<HomeScreen> {
   int _selectedIndex = 0;
+  final ExpenseService _expenseService = ExpenseService();
+  List<ExpenseEntry> _recentExpenses = const [];
+  bool _loadingRecent = true;
+  String? _recentError;
+  int _recentCount = 0;
+  Timer? _recentRefreshTimer;
+  int _recentRequestVersion = 0;
+  final Map<String, Future<String>> _receiptUrlCache = {};
 
   static const Color red = Color(0xFFBA3020);
   static const Color ink = Color(0xFF302923);
@@ -39,8 +52,15 @@ class _HomeScreenState extends State<HomeScreen> {
   @override
   void initState() {
     super.initState();
+    _loadRecentExpenses();
     // Chỉ tới được màn hình này khi đã đăng nhập, nên đây là lúc đăng ký nhận thông báo đẩy
     PushService.instance.start(onOpened: NotificationNavigator.openPush);
+  }
+
+  @override
+  void dispose() {
+    _recentRefreshTimer?.cancel();
+    super.dispose();
   }
 
   // Mở chức năng chụp hóa đơn 
@@ -65,12 +85,62 @@ class _HomeScreenState extends State<HomeScreen> {
     Navigator.of(context)
         .push(MaterialPageRoute(builder: (_) => const ExpenseListScreen()))
         .then((_) {
-          if (mounted) setState(() => _selectedIndex = 0);
+          if (mounted) {
+            setState(() => _selectedIndex = 0);
+            _loadRecentExpenses();
+          }
         });
   }
 
-  void _openExpenseForm() {
-    Navigator.of(context).push(MaterialPageRoute(builder: (_) => const ExpenseFormScreen()));
+  Future<void> _loadRecentExpenses() async {
+    final requestVersion = ++_recentRequestVersion;
+    setState(() {
+      _loadingRecent = true;
+      _recentError = null;
+    });
+    try {
+      final page = await _expenseService.listExpenses(page: 1);
+      if (!mounted || requestVersion != _recentRequestVersion) return;
+      // Keep requests that may still resolve, but hide failed/cancelled entries from the home feed.
+      final recent = page.items
+          .where((expense) => expense.status != 'rejected' && expense.status != 'cancelled')
+          .take(4)
+          .toList();
+      setState(() {
+        _recentExpenses = recent;
+        _recentCount = recent.length;
+        _loadingRecent = false;
+      });
+      if (recent.any((expense) => expense.isPending)) {
+        _recentRefreshTimer ??= Timer.periodic(const Duration(seconds: 5), (_) {
+          if (mounted && !_loadingRecent) _loadRecentExpenses();
+        });
+      } else {
+        _recentRefreshTimer?.cancel();
+        _recentRefreshTimer = null;
+      }
+    } on ApiException catch (error) {
+      if (mounted && requestVersion == _recentRequestVersion) {
+        setState(() {
+          _recentError = error.message;
+          _loadingRecent = false;
+        });
+      }
+    } catch (_) {
+      if (mounted && requestVersion == _recentRequestVersion) {
+        setState(() {
+          _recentError = 'Không tải được khoản chi gần đây.';
+          _loadingRecent = false;
+        });
+      }
+    }
+  }
+
+  Future<void> _openExpenseForm() async {
+    final changed = await Navigator.of(context).push<bool>(
+      MaterialPageRoute(builder: (_) => const ExpenseFormScreen()),
+    );
+    if (changed == true && mounted) await _loadRecentExpenses();
   }
 
   void _onTabSelected(int index) {
@@ -533,8 +603,8 @@ class _HomeScreenState extends State<HomeScreen> {
             color: const Color(0xFFECE7DF),
             borderRadius: BorderRadius.circular(6),
           ),
-          child: const Text(
-            '0 mục',
+          child: Text(
+            '$_recentCount mục',
             style: TextStyle(
               fontFamily: AppFonts.mono,
               fontSize: 9,
@@ -559,48 +629,185 @@ class _HomeScreenState extends State<HomeScreen> {
   }
 
   Widget _buildRecentTransactions() {
+    if (_loadingRecent && _recentExpenses.isEmpty) {
+      return Container(
+        width: double.infinity,
+        padding: const EdgeInsets.all(28),
+        decoration: _recentCardDecoration(),
+        child: const Center(child: CircularProgressIndicator()),
+      );
+    }
+    if (_recentError != null && _recentExpenses.isEmpty) {
+      return Container(
+        width: double.infinity,
+        padding: const EdgeInsets.all(20),
+        decoration: _recentCardDecoration(),
+        child: Column(
+          children: [
+            Text(_recentError!, textAlign: TextAlign.center, style: const TextStyle(color: red, fontSize: 12)),
+            TextButton(onPressed: _loadRecentExpenses, child: const Text('Thử tải lại')),
+          ],
+        ),
+      );
+    }
+    if (_recentExpenses.isEmpty) {
+      return Container(
+        width: double.infinity,
+        padding: const EdgeInsets.symmetric(horizontal: 14, vertical: 28),
+        decoration: _recentCardDecoration(),
+        child: const Column(
+          children: [
+            Icon(Icons.receipt_long_outlined, size: 34, color: muted),
+            SizedBox(height: 12),
+            Text(
+              'Chưa có khoản chi nào',
+              style: TextStyle(fontFamily: AppFonts.body, fontSize: 14, fontWeight: FontWeight.w600, color: ink),
+            ),
+            SizedBox(height: 6),
+            Text(
+              'Khoản chi mới sẽ xuất hiện ở đây, kể cả khi đang chờ ví xác nhận.',
+              textAlign: TextAlign.center,
+              style: TextStyle(fontFamily: AppFonts.body, fontSize: 11, color: muted),
+            ),
+          ],
+        ),
+      );
+    }
+
     return Container(
-      width: double.infinity,
-      padding: const EdgeInsets.symmetric(
-        horizontal: 14,
-        vertical: 28,
-      ),
-      decoration: BoxDecoration(
-        color: paper,
-        borderRadius: BorderRadius.circular(8),
-        border: Border.all(color: border),
-        boxShadow: AppTheme.cardShadow,
-      ),
-      child: const Column(
-        children: [
-          Icon(
-            Icons.receipt_long_outlined,
-            size: 34,
-            color: muted,
-          ),
-          SizedBox(height: 12),
-          Text(
-            'Chưa có giao dịch nào',
-            style: TextStyle(
-              fontFamily: AppFonts.body,
-              fontSize: 14,
-              fontWeight: FontWeight.w600,
-              color: ink,
-            ),
-          ),
-          SizedBox(height: 6),
-          Text(
-            'Các khoản thu chi gần đây sẽ xuất hiện ở đây.',
-            textAlign: TextAlign.center,
-            style: TextStyle(
-              fontFamily: AppFonts.body,
-              fontSize: 11,
-              color: muted,
-            ),
-          ),
+      decoration: _recentCardDecoration(),
+      child: Column(children: [
+        for (var index = 0; index < _recentExpenses.length; index++) ...[
+          _buildRecentExpense(_recentExpenses[index]),
+          if (index < _recentExpenses.length - 1) const Divider(height: 1, indent: 14, endIndent: 14),
         ],
+      ]),
+    );
+  }
+
+  BoxDecoration _recentCardDecoration() => BoxDecoration(
+    color: paper,
+    borderRadius: BorderRadius.circular(8),
+    border: Border.all(color: border),
+    boxShadow: AppTheme.cardShadow,
+  );
+
+  Widget _buildRecentExpense(ExpenseEntry expense) {
+    final isCompleted = expense.status == 'completed';
+    final (statusLabel, statusColor) = switch (expense.status) {
+      'completed' => ('ĐÃ GHI NHẬN', AppColors.ink),
+      'cancel_pending' => ('ĐANG HỦY', const Color(0xFF9B6A13)),
+      _ => (expense.pendingAction == 'delete' ? 'ĐANG HỦY' : 'ĐANG XỬ LÝ', const Color(0xFF9B6A13)),
+    };
+    final amount = expense.amount.toString().replaceAllMapped(
+      RegExp(r'(\d)(?=(\d{3})+(?!\d))'),
+      (match) => '${match[1]}.',
+    );
+    final title = expense.merchant.trim().isEmpty ? expense.categoryName : expense.merchant.trim();
+    final imagePath = expense.receiptImagePath.trim();
+    final categoryColor = _recentCategoryColor(expense.categoryName);
+
+    return InkWell(
+      onTap: _openExpenses,
+      child: Padding(
+        padding: const EdgeInsets.symmetric(horizontal: 14, vertical: 12),
+        child: Row(
+          children: [
+            CircleAvatar(
+              radius: 19,
+              backgroundColor: categoryColor.withValues(alpha: 0.12),
+              child: Icon(_recentCategoryIcon(expense.categoryName), size: 20, color: categoryColor),
+            ),
+            const SizedBox(width: 10),
+            Expanded(
+              child: Row(
+                children: [
+                  Expanded(
+                    child: Column(
+                      crossAxisAlignment: CrossAxisAlignment.start,
+                      mainAxisSize: MainAxisSize.min,
+                      children: [
+                        Text(title, maxLines: 1, overflow: TextOverflow.ellipsis,
+                          style: const TextStyle(fontSize: 13, fontWeight: FontWeight.w700, color: ink)),
+                        const SizedBox(height: 3),
+                        Text(
+                          '${expense.spentAt.day}/${expense.spentAt.month}/${expense.spentAt.year} · $statusLabel',
+                          maxLines: 1,
+                          overflow: TextOverflow.ellipsis,
+                          style: TextStyle(fontSize: 10, color: statusColor),
+                        ),
+                      ],
+                    ),
+                  ),
+                  if (imagePath.isNotEmpty) ...[
+                    const SizedBox(width: 8),
+                    _buildReceiptThumbnail(imagePath, categoryColor),
+                  ],
+                  const SizedBox(width: 8),
+                  Text(
+                    '${isCompleted ? '−' : ''}$amount đ',
+                    textAlign: TextAlign.end,
+                    style: TextStyle(
+                      fontSize: 12,
+                      fontWeight: FontWeight.w700,
+                      color: isCompleted ? AppColors.ink : statusColor,
+                    ),
+                  ),
+                ],
+              ),
+            ),
+          ],
+        ),
       ),
     );
+  }
+
+  Widget _buildReceiptThumbnail(String path, Color statusColor) {
+    Widget fallback() => Container(
+      width: 44,
+      height: 44,
+      decoration: BoxDecoration(color: statusColor.withValues(alpha: 0.1), borderRadius: BorderRadius.circular(8)),
+      child: Icon(Icons.receipt_long_outlined, size: 22, color: statusColor),
+    );
+
+    if (path.isEmpty) return fallback();
+    final imageUrl = _receiptUrlCache.putIfAbsent(path, () => _expenseService.imageDownloadUrl(path));
+    return FutureBuilder<String>(
+      future: imageUrl,
+      builder: (context, snapshot) {
+        if (!snapshot.hasData) return fallback();
+        return ClipRRect(
+          borderRadius: BorderRadius.circular(8),
+          child: Image.network(
+            snapshot.data!,
+            width: 44,
+            height: 44,
+            fit: BoxFit.cover,
+            errorBuilder: (context, error, stackTrace) => fallback(),
+          ),
+        );
+      },
+    );
+  }
+
+  static IconData _recentCategoryIcon(String name) {
+    if (name.contains('Ăn')) return Icons.restaurant_outlined;
+    if (name.contains('Đi')) return Icons.directions_bus_outlined;
+    if (name.contains('Mua')) return Icons.shopping_bag_outlined;
+    if (name.contains('Hóa')) return Icons.receipt_long_outlined;
+    if (name.contains('Giải')) return Icons.movie_outlined;
+    if (name.contains('Sức')) return Icons.medical_services_outlined;
+    return Icons.more_horiz;
+  }
+
+  static Color _recentCategoryColor(String name) {
+    if (name.contains('Ăn')) return const Color(0xFFD36020);
+    if (name.contains('Đi')) return const Color(0xFF4384A6);
+    if (name.contains('Mua')) return const Color(0xFFA85B76);
+    if (name.contains('Hóa')) return const Color(0xFF9A8435);
+    if (name.contains('Giải')) return const Color(0xFFA03237);
+    if (name.contains('Sức')) return const Color(0xFF398360);
+    return const Color(0xFF7A736B);
   }
 
   // ================= NHẬP TAY =================
