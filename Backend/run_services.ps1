@@ -14,6 +14,7 @@ $services = @(
     @{ Name = 'registry_service'; Port = 8010; HasDb = $true },
     @{ Name = 'auth_service'; Port = 8001; HasDb = $true },
     @{ Name = 'receipt_service'; Port = 8002; HasDb = $true },
+    @{ Name = 'expense_service'; Port = 8003; HasDb = $true; Workers = @('relay_outbox', 'consume_events') },
     @{ Name = 'notification_service'; Port = 8007; HasDb = $true; Workers = @('consume_events', 'send_reminders --loop') },
     @{ Name = 'gateway'; Port = 8000; HasDb = $false }
 )
