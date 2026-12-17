@@ -4,13 +4,16 @@ import 'package:image_picker/image_picker.dart';
 
 import '../../core/theme/app_theme.dart';
 import '../../models/receipt.dart';
+import '../../models/scan_job.dart';
 import '../../services/api_exception.dart';
 import '../../services/receipt_service.dart';
+import '../../services/scan_service.dart';
 import '../../widgets/dashed_line.dart';
 import '../../widgets/stamp_tag.dart';
 import '../../widgets/washi_tape.dart';
 import '../profile/profile_screen.dart';
 import '../receipt_preview/receipt_preview_screen.dart';
+import '../expenses/expense_form_screen.dart';
 import 'widgets/scan_frame_overlay.dart';
 
 /// Figma node 1:2 – in-app camera to scan a receipt.
@@ -26,6 +29,7 @@ class ReceiptCaptureScreen extends StatefulWidget {
 class _ReceiptCaptureScreenState extends State<ReceiptCaptureScreen> with WidgetsBindingObserver {
   final ImagePicker _picker = ImagePicker();
   late final ReceiptService _receiptService = widget.receiptService ?? ReceiptService();
+  final ScanService _scanService = ScanService();
 
   List<CameraDescription> _cameras = [];
   CameraController? _controller;
@@ -186,15 +190,32 @@ class _ReceiptCaptureScreenState extends State<ReceiptCaptureScreen> with Widget
   }
 
   Future<void> _openPreview(XFile image) async {
-    final receipt = await Navigator.of(context).push<Receipt>(
+    final result = await Navigator.of(context).push<ReceiptScanCapture>(
       MaterialPageRoute(
         builder: (_) =>
-            ReceiptPreviewScreen(image: image, receiptService: _receiptService, ticketNumber: _receipts.length + 1),
+            ReceiptPreviewScreen(
+              image: image,
+              receiptService: _receiptService,
+              scanService: _scanService,
+              ticketNumber: _receipts.length + 1,
+            ),
       ),
     );
-    if (receipt == null || !mounted) return;
-    setState(() => _receipts = [receipt, ..._receipts]);
-    _showMessage('Đã lưu hóa đơn vào sổ.');
+    if (result == null || !mounted) return;
+    setState(() => _receipts = [result.receipt, ..._receipts]);
+    final scanSucceeded = result.scanJob.isCompleted;
+    if (!scanSucceeded) _showMessage('Đã lưu ảnh, nhưng OCR chưa đọc được. Bạn có thể nhập tay.');
+    final saved = await Navigator.of(context).push<bool>(
+      MaterialPageRoute(
+        builder: (_) => ExpenseFormScreen(
+          scanJob: result.scanJob,
+          initialImage: result.image,
+          scanService: _scanService,
+        ),
+      ),
+    );
+    if (!mounted) return;
+    if (saved == true) _showMessage('Đã gửi khoản chi từ hóa đơn đã quét.');
   }
 
   void _showMessage(String message) {
