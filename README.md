@@ -31,7 +31,11 @@ ExpenseSnap/
 └── docs/
 ```
 
+<<<<<<< Updated upstream
 Các service `expense` (8003), `report` (8004) và `scan` (8006) đang được phát triển. `wallet-service` (8005) quản lý ví, khoản thu, chuyển ví, sổ cái và tham gia saga chi tiêu qua RabbitMQ.
+=======
+Các service `expense` (8003), `wallet` (8005) và `scan` (8006) đang được phát triển. `report-service` (8004) cung cấp tổng kết chi tiêu và ngân sách; Gateway đã có đường dẫn tới các service nghiệp vụ.
+>>>>>>> Stashed changes
 
 ## Yêu cầu
 
@@ -157,6 +161,7 @@ Xác thực bằng header `Authorization: Bearer <access>`. Hợp đồng đầy
 | GET / POST | `/api/receipts/` | Danh sách / upload ảnh hóa đơn (multipart, trường `image`, tối đa 10MB) |
 | GET / DELETE | `/api/receipts/<id>/` | Xem / xóa ảnh hóa đơn |
 | GET | `/api/receipts/stats/` | Số hóa đơn tổng và hôm nay |
+<<<<<<< Updated upstream
 | GET / POST | `/api/wallets/` | Danh sách ví (tự tạo ví Tiền mặt mặc định) / tạo ví (`name`, `type`, `opening_balance`, `note`; kết nối trình diễn dùng `connection_provider`, `connection_identifier` đã che và `is_demo_connection`) |
 | GET | `/api/wallets/account/` | ID tài khoản hiện tại để nhận chuyển tiền nội bộ |
 | GET / PATCH / DELETE | `/api/wallets/<id>/` | Xem, sửa thông tin và số dư (ghi sổ điều chỉnh), lưu trữ ví |
@@ -164,6 +169,12 @@ Xác thực bằng header `Authorization: Bearer <access>`. Hợp đồng đầy
 | GET | `/api/wallets/<id>/ledger/` | Sổ cái của ví |
 | GET / POST | `/api/incomes/` | Danh sách / ghi khoản thu (`wallet_id`, `amount`, `description`, `idempotency_key`) |
 | GET / POST | `/api/transfers/` | Danh sách / chuyển tiền (`source_wallet_id`, `destination_wallet_id`, `amount`, `note`, `idempotency_key`; thêm `recipient_user_id` cho tài khoản khác) |
+=======
+| GET | `/api/summary/?period=day/week/month/year&date=YYYY-MM-DD` | Tổng chi, so sánh kỳ trước, nhóm theo danh mục và theo ngày trong kỳ |
+| GET | `/api/summary/daily/?date=YYYY-MM-DD` | Tổng chi và danh mục trong một ngày |
+| GET / POST | `/api/budgets/` | Danh sách / tạo ngân sách theo tháng (có thể giới hạn theo danh mục) |
+| GET / PUT / DELETE | `/api/budgets/<id>/` | Xem / sửa / xóa ngân sách của bạn |
+>>>>>>> Stashed changes
 | POST | `/api/devices/` | Đăng ký thiết bị nhận thông báo đẩy (`fcm_token`, `platform`: `android`/`ios`/`web`) |
 | DELETE | `/api/devices/<token>/` | Hủy thiết bị khi đăng xuất |
 | GET | `/api/notifications/?unread=&page=` | Hộp thư 30 ngày gần nhất, 20 mục mỗi trang |
@@ -200,6 +211,10 @@ python -m django test soa_common --settings=soa_common.messaging.test_settings
 
 # Backend: chạy trong từng thư mục Backend/services/<service>/
 python manage.py test
+
+# Kiểm thử tích hợp qua Gateway (cài Backend/api_tests/requirements.txt và cấu hình .env.test)
+cd Backend/api_tests
+pytest -v
 
 # Frontend
 cd Frontend

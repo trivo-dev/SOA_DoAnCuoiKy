@@ -15,6 +15,18 @@ class ReceiptService {
 
   final AuthorizedClient _client;
 
+  Future<int> getReceiptCount() async {
+    final response = await _client.send(
+      (client, token) => client.get(
+        Uri.parse('${ApiConstants.baseUrl}${ApiConstants.receipts}stats/'),
+        headers: {'Authorization': 'Bearer $token'},
+      ),
+    );
+    if (response.statusCode != 200) throw ApiException.fromResponse(response);
+    final body = jsonDecode(utf8.decode(response.bodyBytes)) as Map<String, dynamic>;
+    return body['total'] as int;
+  }
+
   /// Receipts of the signed-in user, newest first.
   Future<List<Receipt>> listReceipts() async {
     final response = await _client.send(

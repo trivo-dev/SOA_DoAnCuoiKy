@@ -16,7 +16,7 @@ Backend ExpenseSnap được xây dựng theo **kiến trúc hướng dịch v�
        │      ┌─────────┬───────────┼─────────┬─────────┬──────────┐             │ tự đăng ký
        │      ▼         ▼           ▼         ▼         ▼          ▼             │
        │  ┌───────┐ ┌─────────┐ ┌────────┐ ┌───────┐ ┌───────┐ ┌──────────────┐  │
-       │  │ Auth  │ │ Receipt │ │Expense*│ │Report*│ │Wallet*│ │ Scan*        │ ─┘
+       │  │ Auth  │ │ Receipt │ │Expense*│ │Report │ │Wallet*│ │ Scan*        │ ─┘
        │  │ :8001 │ │ :8002   │ │ :8003  │ │ :8004 │ │ :8005 │ │ :8006        │
        │  └───┬───┘ └─────────┘ └───┬────┘ └───┬───┘ └───┬───┘ └──────┬───────┘
        │      │ phát / nhận sự kiện │          │         │            │
@@ -28,7 +28,7 @@ Backend ExpenseSnap được xây dựng theo **kiến trúc hướng dịch v�
        └─────── Messaging ◄─────── │ Notification :8007 │ ◄── gateway
                                    └────────────────────┘
 
-  * đang được các thành viên khác phát triển; gateway đã có đường dẫn và trả 503 cho tới khi service chạy
+  * expense, wallet và scan đang được phát triển; gateway trả 503 cho tới khi các service đó chạy
 ```
 
 | Service | Cổng | Trách nhiệm | Dữ liệu sở hữu | Trạng thái |
@@ -37,13 +37,15 @@ Backend ExpenseSnap được xây dựng theo **kiến trúc hướng dịch v�
 | `auth-service` | 8001 | Đổi Firebase ID token lấy JWT (`/api/auth/firebase/`), làm mới token, `me`, quên mật khẩu bằng OTP qua email | User, liên kết Firebase UID | Đã có |
 | `receipt-service` | 8002 | Upload / liệt kê / xem / xóa / thống kê ảnh hóa đơn | Receipt, file ảnh | Đã có |
 | `expense-service` | 8003 | Khoản chi và danh mục (`/api/expenses/`, `/api/categories/`) | Khoản chi, danh mục | Đang phát triển |
-| `report-service` | 8004 | Tổng hợp chi tiêu và ngân sách (`/api/summary/`, `/api/budgets/`) | Số liệu tổng hợp, ngân sách | Đang phát triển |
+| `report-service` | 8004 | Tổng hợp chi tiêu và ngân sách (`/api/summary/`, `/api/summary/daily/`, `/api/budgets/`) | Tổng hợp ngày/danh mục, ngân sách | Đã có |
 | `wallet-service` | 8005 | Ví, khoản thu, chuyển tiền (`/api/wallets/`, `/api/incomes/`, `/api/transfers/`) | Ví, số dư, khoản thu | Đang phát triển |
 | `scan-service` | 8006 | Đọc nội dung hóa đơn từ ảnh (`/api/scans/`) | Lượt quét | Đang phát triển |
 | `notification-service` | 8007 | Hộp thư thông báo, đẩy tới điện thoại, nhắc ghi chép (`/api/notifications/`, `/api/devices/`, `/api/reminder-settings/`) | Thiết bị, thông báo, cài đặt nhắc | Đã có |
 | `registry-service` | 8010 | Service đăng ký, gửi heartbeat và tra cứu nhau | ServiceInstance | Đã có |
 
 Thư viện `soa_common/` chứa phần dùng chung: settings nền, client gọi registry, endpoint `/health/`, `/api/schema/`, `/api/docs/`, cơ chế heartbeat, `X-Request-Id` và gói `messaging` để phát, nhận sự kiện.
+
+`report-service` tổng hợp những khoản chi đã xác nhận từ sự kiện `expense.confirmed`, `expense.updated` và `expense.deleted`. Bảng `ExpenseContribution` giữ trạng thái mới nhất theo từng khoản để có thể trừ lại kỳ/danh mục cũ khi một khoản đổi hoặc bị xóa; `DailyTotal` là dữ liệu đọc cho biểu đồ. `GET /api/summary/` nhận `period=day|week|month|year` và `date=YYYY-MM-DD`; `/api/summary/daily/` luôn trả một ngày. `GET/POST /api/budgets/` và `GET/PUT/DELETE /api/budgets/<id>/` chỉ truy cập ngân sách của user trong JWT. Consumer phát `budget.threshold_reached` một lần ở mỗi mốc 80% và 100% của ngân sách trong tháng.
 
 ## 2. Áp dụng các nguyên tắc SOA
 

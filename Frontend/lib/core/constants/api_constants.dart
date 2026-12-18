@@ -14,10 +14,16 @@ class ApiConstants {
   static const String passwordResetVerify = '/api/auth/password-reset/verify/';
   static const String passwordResetComplete = '/api/auth/password-reset/complete/';
   static const String receipts = '/api/receipts/';
+<<<<<<< Updated upstream
   static const String scans = '/api/scans/';
   static const String expenses = '/api/expenses/';
   static const String categories = '/api/categories/';
   static const String wallets = '/api/wallets/';
+=======
+  static const String summary = '/api/summary/';
+  static const String dailySummary = '/api/summary/daily/';
+  static const String budgets = '/api/budgets/';
+>>>>>>> Stashed changes
   static const String devices = '/api/devices/';
   static const String notifications = '/api/notifications/';
   static const String notificationsUnreadCount = '/api/notifications/unread-count/';
