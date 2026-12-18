@@ -4,8 +4,11 @@ import 'package:flutter/material.dart';
 import 'package:image_picker/image_picker.dart';
 
 import '../../core/theme/app_theme.dart';
+import '../../models/receipt.dart';
+import '../../models/scan_job.dart';
 import '../../services/api_exception.dart';
 import '../../services/receipt_service.dart';
+import '../../services/scan_service.dart';
 import '../../widgets/dashed_line.dart';
 import '../../widgets/stamp_tag.dart';
 import '../../widgets/washi_tape.dart';
@@ -13,12 +16,20 @@ import '../../widgets/washi_tape.dart';
 /// Figma node 9:589 – "Sổ Hóa Đơn" right after taking the photo.
 /// Sprint 1 keeps the photo card and the "Chụp lại / Lưu" bar; amount, category and note
 /// sections of that frame belong to the "Thêm khoản chi" story (Sprint 2).
-/// Pops with the saved [Receipt].
+/// Production capture flow supplies [scanService] and pops with a [ReceiptScanCapture].
+/// A missing scan service keeps receipt-only callers compatible.
 class ReceiptPreviewScreen extends StatefulWidget {
-  const ReceiptPreviewScreen({super.key, required this.image, this.receiptService, this.ticketNumber = 1});
+  const ReceiptPreviewScreen({
+    super.key,
+    required this.image,
+    this.receiptService,
+    this.scanService,
+    this.ticketNumber = 1,
+  });
 
   final XFile image;
   final ReceiptService? receiptService;
+  final ScanService? scanService;
   final int ticketNumber;
 
   @override
@@ -30,6 +41,8 @@ class _ReceiptPreviewScreenState extends State<ReceiptPreviewScreen> {
   late final Future<Uint8List> _imageBytes = widget.image.readAsBytes();
   final DateTime _capturedAt = DateTime.now();
   bool _isUploading = false;
+  Receipt? _savedReceipt;
+  String _scanStage = 'Đang lưu hóa đơn...';
 
   String get _capturedTime =>
       '${_capturedAt.hour.toString().padLeft(2, '0')}:${_capturedAt.minute.toString().padLeft(2, '0')}';
@@ -40,12 +53,38 @@ class _ReceiptPreviewScreenState extends State<ReceiptPreviewScreen> {
   Future<void> _save() async {
     setState(() => _isUploading = true);
     try {
-      final receipt = await _receiptService.uploadReceipt(widget.image);
+      final receipt = _savedReceipt ?? await _receiptService.uploadReceipt(widget.image);
+      _savedReceipt = receipt;
       if (!mounted) return;
-      Navigator.of(context).pop(receipt);
+      if (widget.scanService == null) {
+        Navigator.of(context).pop(receipt);
+        return;
+      }
+      setState(() => _scanStage = 'Đang đọc nội dung hóa đơn...');
+      final scanJob = await widget.scanService!.scanReceipt(receipt.id);
+      if (!mounted) return;
+      Navigator.of(context).pop(ReceiptScanCapture(receipt: receipt, scanJob: scanJob, image: widget.image));
     } on ApiException catch (error) {
       if (!mounted) return;
-      ScaffoldMessenger.of(context).showSnackBar(SnackBar(content: Text(error.message)));
+      final receipt = _savedReceipt;
+      if (receipt == null) {
+        ScaffoldMessenger.of(context).showSnackBar(SnackBar(content: Text(error.message)));
+      } else {
+        final fallbackJob = ScanJob(
+          id: 0,
+          receiptId: receipt.id,
+          status: 'failed',
+          merchant: '',
+          totalAmount: null,
+          spentAt: null,
+          categorySlug: '',
+          confidence: const {},
+          needsReview: const ['total_amount', 'spent_at', 'merchant', 'category'],
+          rawText: const [],
+          error: error.message,
+        );
+        Navigator.of(context).pop(ReceiptScanCapture(receipt: receipt, scanJob: fallbackJob, image: widget.image));
+      }
     } finally {
       if (mounted) setState(() => _isUploading = false);
     }
@@ -164,7 +203,13 @@ class _ReceiptPreviewScreenState extends State<ReceiptPreviewScreen> {
                       style: TextStyle(fontSize: 12, height: 18 / 12, color: AppColors.textSecondary),
                     ),
                     const SizedBox(height: 8),
-                    StampTag(_isUploading ? 'ĐANG LƯU' : 'CHỜ LƯU', fontSize: 10, filled: true),
+                    StampTag(
+                      _isUploading
+                          ? (_savedReceipt == null ? 'ĐANG LƯU' : 'ĐANG QUÉT')
+                          : (_savedReceipt == null ? 'CHỜ LƯU' : 'ĐÃ LƯU'),
+                      fontSize: 10,
+                      filled: true,
+                    ),
                   ],
                 ),
               ),
@@ -269,7 +314,13 @@ class _ReceiptPreviewScreenState extends State<ReceiptPreviewScreen> {
                       child: CircularProgressIndicator(strokeWidth: 2.5, color: Colors.white),
                     )
                   : const Icon(Icons.check, size: 18),
-              label: Text(_isUploading ? 'Đang lưu...' : 'Lưu'),
+              label: Text(
+                _isUploading
+                    ? _scanStage
+                    : _savedReceipt == null
+                    ? (widget.scanService == null ? 'Lưu' : 'Lưu & quét OCR')
+                    : 'Quét lại OCR',
+              ),
             ),
           ),
         ],

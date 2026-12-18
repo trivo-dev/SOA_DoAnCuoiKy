@@ -21,7 +21,12 @@ SERVICE_TTL_SECONDS = int(os.environ.get('SERVICE_TTL_SECONDS', '60'))
 
 INSTALLED_APPS = COMMON_APPS + ['registry']
 
-DATABASES = database_config(BASE_DIR)
+DATABASES = {
+    'default': {
+        'ENGINE': 'django.db.backends.sqlite3',
+        'NAME': BASE_DIR / 'db.sqlite3',
+    }
+}
 
 REST_FRAMEWORK = {
     **REST_FRAMEWORK,

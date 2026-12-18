@@ -4,14 +4,26 @@ import 'package:image_picker/image_picker.dart';
 
 import '../../core/theme/app_theme.dart';
 import '../../models/expense.dart';
+import '../../models/scan_job.dart';
 import '../../services/api_exception.dart';
 import '../../services/expense_service.dart';
+import '../../services/scan_service.dart';
 
 class ExpenseFormScreen extends StatefulWidget {
-  const ExpenseFormScreen({super.key, this.expenseService, this.expense});
+  const ExpenseFormScreen({
+    super.key,
+    this.expenseService,
+    this.expense,
+    this.scanJob,
+    this.initialImage,
+    this.scanService,
+  });
 
   final ExpenseService? expenseService;
   final ExpenseEntry? expense;
+  final ScanJob? scanJob;
+  final XFile? initialImage;
+  final ScanService? scanService;
 
   @override
   State<ExpenseFormScreen> createState() => _ExpenseFormScreenState();
@@ -19,6 +31,7 @@ class ExpenseFormScreen extends StatefulWidget {
 
 class _ExpenseFormScreenState extends State<ExpenseFormScreen> {
   late final ExpenseService _service = widget.expenseService ?? ExpenseService();
+  late final ScanService _scanService = widget.scanService ?? ScanService();
   final _formKey = GlobalKey<FormState>();
   final _amount = TextEditingController();
   final _merchant = TextEditingController();
@@ -48,6 +61,12 @@ class _ExpenseFormScreenState extends State<ExpenseFormScreen> {
       _categoryId = expense.categoryId;
       _walletId = expense.walletId;
       _spentAt = expense.spentAt;
+    } else if (widget.scanJob != null) {
+      final scan = widget.scanJob!;
+      if (scan.totalAmount != null) _amount.text = scan.totalAmount.toString();
+      _merchant.text = scan.merchant;
+      if (scan.spentAt != null) _spentAt = DateUtils.dateOnly(scan.spentAt!.toLocal());
+      _image = widget.initialImage;
     }
     _loadOptions();
   }
@@ -67,7 +86,10 @@ class _ExpenseFormScreenState extends State<ExpenseFormScreen> {
       setState(() {
         _categories = results[0] as List<ExpenseCategory>;
         _wallets = results[1] as List<WalletChoice>;
-        _categoryId ??= _categories.firstOrNull?.id;
+        final suggestedCategory = _categories
+            .where((category) => category.slug == widget.scanJob?.categorySlug)
+            .firstOrNull;
+        _categoryId ??= suggestedCategory?.id ?? _categories.firstOrNull?.id;
         if (_walletId != null && !_wallets.any((wallet) => wallet.id == _walletId)) _walletId = null;
         _walletId ??= _wallets.firstOrNull?.id;
       });
@@ -171,6 +193,28 @@ class _ExpenseFormScreenState extends State<ExpenseFormScreen> {
           receiptImage: _image,
         );
       }
+      if (!_isEditing &&
+          widget.scanJob != null &&
+          widget.scanJob!.id > 0 &&
+          widget.scanJob!.status != 'queued' &&
+          widget.scanJob!.status != 'processing') {
+        final selectedCategory = _categories.where((category) => category.id == _categoryId).firstOrNull;
+        if (selectedCategory != null) {
+          try {
+            await _scanService
+                .submitFeedback(
+                  widget.scanJob!.id,
+                  merchant: _merchant.text.trim(),
+                  totalAmount: amount,
+                  spentAt: _spentAt,
+                  categorySlug: selectedCategory.slug,
+                )
+                .timeout(const Duration(seconds: 3));
+          } catch (_) {
+            // Saving the expense must not depend on the OCR feedback endpoint.
+          }
+        }
+      }
       if (!mounted) return;
       final messenger = ScaffoldMessenger.of(context);
       Navigator.of(context).pop(true);
@@ -223,12 +267,21 @@ class _ExpenseFormScreenState extends State<ExpenseFormScreen> {
               child: ListView(
                 padding: const EdgeInsets.fromLTRB(20, 12, 20, 32),
                 children: [
+                  if (widget.scanJob != null) ...[
+                    _buildScanNotice(),
+                    const SizedBox(height: 16),
+                  ],
                   TextFormField(
                     controller: _amount,
                     keyboardType: TextInputType.number,
-                    inputFormatters: [_ThousandsSeparatorInputFormatter()],
-                    decoration: const InputDecoration(
-                      labelText: 'Số tiền',
+                    inputFormatters: [
+                      FilteringTextInputFormatter.digitsOnly,
+                      _ThousandsSeparatorInputFormatter(),
+                    ],
+                    decoration: InputDecoration(
+                      labelText: _needsReview('total_amount')
+                          ? 'Cần kiểm tra · Số tiền'
+                          : 'Số tiền',
                       suffixText: 'đ',
                       prefixIcon: Icon(Icons.payments_outlined),
                     ),
@@ -240,7 +293,10 @@ class _ExpenseFormScreenState extends State<ExpenseFormScreen> {
                   const SizedBox(height: 16),
                   DropdownButtonFormField<int>(
                     initialValue: _categoryId,
-                    decoration: const InputDecoration(labelText: 'Danh mục', prefixIcon: Icon(Icons.category_outlined)),
+                    decoration: InputDecoration(
+                      labelText: _needsReview('category') ? 'Cần kiểm tra · Danh mục' : 'Danh mục',
+                      prefixIcon: const Icon(Icons.category_outlined),
+                    ),
                     items: _categories
                         .map((category) => DropdownMenuItem(value: category.id, child: Text(category.name)))
                         .toList(),
@@ -270,15 +326,17 @@ class _ExpenseFormScreenState extends State<ExpenseFormScreen> {
                     onPressed: _chooseDate,
                     icon: const Icon(Icons.calendar_today_outlined),
                     label: Text(
-                      'Ngày chi: ${_spentAt.day.toString().padLeft(2, '0')}/${_spentAt.month.toString().padLeft(2, '0')}/${_spentAt.year}',
+                      '${_needsReview('spent_at') ? 'Cần kiểm tra · ' : ''}Ngày chi: ${_spentAt.day.toString().padLeft(2, '0')}/${_spentAt.month.toString().padLeft(2, '0')}/${_spentAt.year}',
                     ),
                   ),
                   const SizedBox(height: 16),
                   TextFormField(
                     controller: _merchant,
                     textCapitalization: TextCapitalization.sentences,
-                    decoration: const InputDecoration(
-                      labelText: 'Cửa hàng / nơi chi',
+                    decoration: InputDecoration(
+                      labelText: _needsReview('merchant')
+                          ? 'Cần kiểm tra · Cửa hàng / nơi chi'
+                          : 'Cửa hàng / nơi chi',
                       prefixIcon: Icon(Icons.storefront_outlined),
                     ),
                   ),
@@ -330,6 +388,44 @@ class _ExpenseFormScreenState extends State<ExpenseFormScreen> {
                 ],
               ),
             ),
+    );
+  }
+
+  bool _needsReview(String field) => widget.scanJob?.needsReview.contains(field) ?? false;
+
+  Widget _buildScanNotice() {
+    final scan = widget.scanJob!;
+    final failed = !scan.isCompleted;
+    final fields = <String>[
+      if (_needsReview('total_amount')) 'Số tiền',
+      if (_needsReview('spent_at')) 'Ngày chi',
+      if (_needsReview('merchant')) 'Cửa hàng',
+      if (_needsReview('category')) 'Danh mục',
+    ];
+    return Container(
+      padding: const EdgeInsets.all(12),
+      decoration: BoxDecoration(
+        color: failed ? const Color(0xFFFFF1E8) : const Color(0xFFFFF8E6),
+        border: Border.all(color: failed ? const Color(0xFFE7B39B) : const Color(0xFFE8D39D)),
+        borderRadius: BorderRadius.circular(8),
+      ),
+      child: Row(
+        crossAxisAlignment: CrossAxisAlignment.start,
+        children: [
+          Icon(failed ? Icons.info_outline : Icons.fact_check_outlined, size: 20),
+          const SizedBox(width: 8),
+          Expanded(
+            child: Text(
+              failed
+                  ? 'OCR chưa đọc được hóa đơn. Ảnh đã được đính kèm; hãy nhập thông tin thủ công.'
+                  : fields.isEmpty
+                  ? 'Đã điền từ OCR. Vui lòng kiểm tra trước khi lưu.'
+                  : 'Hãy kiểm tra các trường OCR đọc chưa chắc: ${fields.join(', ')}.',
+              style: const TextStyle(fontSize: 13, height: 1.4),
+            ),
+          ),
+        ],
+      ),
     );
   }
 
@@ -423,5 +519,38 @@ class _ThousandsSeparatorInputFormatter extends TextInputFormatter {
       cursor++;
     }
     return TextEditingValue(text: formatted, selection: TextSelection.collapsed(offset: cursor));
+  }
+}
+
+class _ThousandsSeparatorInputFormatter extends TextInputFormatter {
+  static final _nonDigits = RegExp(r'\D');
+  static final _thousandsPattern = RegExp(r'(\d)(?=(\d{3})+(?!\d))');
+
+  @override
+  TextEditingValue formatEditUpdate(TextEditingValue oldValue, TextEditingValue newValue) {
+    final digits = newValue.text.replaceAll(_nonDigits, '');
+    if (digits.isEmpty) return const TextEditingValue(text: '');
+
+    final formatted = digits.replaceAllMapped(
+      _thousandsPattern,
+      (match) => '${match[1]}.',
+    );
+    final cursorOffset = newValue.selection.extentOffset
+        .clamp(0, newValue.text.length)
+        .toInt();
+    final digitsBeforeCursor =
+        newValue.text.substring(0, cursorOffset).replaceAll(_nonDigits, '').length;
+
+    var formattedCursor = 0;
+    var countedDigits = 0;
+    while (formattedCursor < formatted.length && countedDigits < digitsBeforeCursor) {
+      if (!_nonDigits.hasMatch(formatted[formattedCursor])) countedDigits++;
+      formattedCursor++;
+    }
+
+    return TextEditingValue(
+      text: formatted,
+      selection: TextSelection.collapsed(offset: formattedCursor),
+    );
   }
 }
