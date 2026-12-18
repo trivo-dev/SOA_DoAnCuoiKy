@@ -169,7 +169,7 @@ class _ExpenseFormScreenState extends State<ExpenseFormScreen> {
     }
     setState(() => _saving = true);
     try {
-      final amount = int.parse(_amount.text);
+      final amount = int.parse(_amount.text.replaceAll('.', ''));
       if (_isEditing) {
         await _service.updateExpense(
           expense: widget.expense!,
@@ -274,14 +274,19 @@ class _ExpenseFormScreenState extends State<ExpenseFormScreen> {
                   TextFormField(
                     controller: _amount,
                     keyboardType: TextInputType.number,
-                    inputFormatters: [FilteringTextInputFormatter.digitsOnly],
+                    inputFormatters: [
+                      FilteringTextInputFormatter.digitsOnly,
+                      _ThousandsSeparatorInputFormatter(),
+                    ],
                     decoration: InputDecoration(
-                      labelText: _needsReview('total_amount') ? 'Cần kiểm tra · Số tiền' : 'Số tiền',
+                      labelText: _needsReview('total_amount')
+                          ? 'Cần kiểm tra · Số tiền'
+                          : 'Số tiền',
                       suffixText: 'đ',
                       prefixIcon: Icon(Icons.payments_outlined),
                     ),
                     validator: (value) {
-                      final parsed = int.tryParse(value ?? '');
+                      final parsed = int.tryParse((value ?? '').replaceAll('.', ''));
                       return parsed == null || parsed <= 0 ? 'Nhập số tiền lớn hơn 0.' : null;
                     },
                   ),
@@ -481,4 +486,37 @@ class _ExpenseFormScreenState extends State<ExpenseFormScreen> {
 
   String _money(int amount) =>
       '${amount.round().toString().replaceAllMapped(RegExp(r'\B(?=(\d{3})+(?!\d))'), (_) => '.')} đ';
+}
+
+class _ThousandsSeparatorInputFormatter extends TextInputFormatter {
+  static final _nonDigits = RegExp(r'\D');
+  static final _thousandsPattern = RegExp(r'(\d)(?=(\d{3})+(?!\d))');
+
+  @override
+  TextEditingValue formatEditUpdate(TextEditingValue oldValue, TextEditingValue newValue) {
+    final digits = newValue.text.replaceAll(_nonDigits, '');
+    if (digits.isEmpty) return const TextEditingValue(text: '');
+
+    final formatted = digits.replaceAllMapped(
+      _thousandsPattern,
+      (match) => '${match[1]}.',
+    );
+    final cursorOffset = newValue.selection.extentOffset
+        .clamp(0, newValue.text.length)
+        .toInt();
+    final digitsBeforeCursor =
+        newValue.text.substring(0, cursorOffset).replaceAll(_nonDigits, '').length;
+
+    var formattedCursor = 0;
+    var countedDigits = 0;
+    while (formattedCursor < formatted.length && countedDigits < digitsBeforeCursor) {
+      if (!_nonDigits.hasMatch(formatted[formattedCursor])) countedDigits++;
+      formattedCursor++;
+    }
+
+    return TextEditingValue(
+      text: formatted,
+      selection: TextSelection.collapsed(offset: formattedCursor),
+    );
+  }
 }
