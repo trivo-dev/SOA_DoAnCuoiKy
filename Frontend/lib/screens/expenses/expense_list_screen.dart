@@ -33,6 +33,8 @@ class _ExpenseListScreenState extends State<ExpenseListScreen> {
   bool _loading = true;
   bool _loadingMore = false;
   Timer? _pendingTimer;
+  Timer? _searchTimer;
+  int _requestVersion = 0;
 
   @override
   void initState() {
@@ -45,6 +47,7 @@ class _ExpenseListScreenState extends State<ExpenseListScreen> {
   void dispose() {
     _searchController.dispose();
     _pendingTimer?.cancel();
+    _searchTimer?.cancel();
     super.dispose();
   }
 
@@ -58,10 +61,13 @@ class _ExpenseListScreenState extends State<ExpenseListScreen> {
   }
 
   Future<void> _loadExpenses({bool reset = false}) async {
-    if (_loadingMore || (_loading && !reset)) return;
+    if (!reset && (_loadingMore || _loading)) return;
+    final requestVersion = ++_requestVersion;
+    final query = _searchController.text;
     setState(() {
       if (reset) {
         _loading = true;
+        _loadingMore = false;
         _page = 1;
         _error = null;
       } else {
@@ -71,13 +77,13 @@ class _ExpenseListScreenState extends State<ExpenseListScreen> {
     try {
       final result = await _service.listExpenses(
         page: reset ? 1 : _page + 1,
-        query: _searchController.text,
+        query: query,
         categoryId: _categoryId,
         status: _status,
         from: _from,
         to: _to,
       );
-      if (!mounted) return;
+      if (!mounted || requestVersion != _requestVersion) return;
       setState(() {
         _expenses = reset ? result.items : [..._expenses, ...result.items];
         _count = result.count;
@@ -95,17 +101,32 @@ class _ExpenseListScreenState extends State<ExpenseListScreen> {
         _pendingTimer = null;
       }
     } on ApiException catch (error) {
-      if (mounted) setState(() => _error = error.message);
+      if (mounted && requestVersion == _requestVersion) setState(() => _error = error.message);
     } catch (_) {
-      if (mounted) setState(() => _error = 'Không tải được danh sách khoản chi. Vui lòng thử lại.');
+      if (mounted && requestVersion == _requestVersion) {
+        setState(() => _error = 'Không tải được danh sách khoản chi. Vui lòng thử lại.');
+      }
     } finally {
-      if (mounted) {
+      if (mounted && requestVersion == _requestVersion) {
         setState(() {
           _loading = false;
           _loadingMore = false;
         });
       }
     }
+  }
+
+  void _onSearchChanged(String _) {
+    setState(() {});
+    _searchTimer?.cancel();
+    _searchTimer = Timer(const Duration(milliseconds: 350), () {
+      if (mounted) _loadExpenses(reset: true);
+    });
+  }
+
+  void _submitSearch() {
+    _searchTimer?.cancel();
+    _loadExpenses(reset: true);
   }
 
   Future<void> _openForm({ExpenseEntry? expense}) async {
@@ -219,11 +240,23 @@ class _ExpenseListScreenState extends State<ExpenseListScreen> {
             TextField(
               controller: _searchController,
               textInputAction: TextInputAction.search,
-              onSubmitted: (_) => _loadExpenses(reset: true),
+              onChanged: _onSearchChanged,
+              onSubmitted: (_) => _submitSearch(),
               decoration: InputDecoration(
                 hintText: 'Tìm cửa hàng hoặc ghi chú',
                 prefixIcon: const Icon(Icons.search),
-                suffixIcon: IconButton(onPressed: _chooseDateRange, icon: const Icon(Icons.calendar_month_outlined)),
+                suffixIcon: Row(
+                  mainAxisSize: MainAxisSize.min,
+                  children: [
+                    if (_searchController.text.isNotEmpty)
+                      IconButton(
+                        tooltip: 'Xóa tìm kiếm',
+                        onPressed: () => _searchController.clear(),
+                        icon: const Icon(Icons.close),
+                      ),
+                    IconButton(onPressed: _chooseDateRange, icon: const Icon(Icons.calendar_month_outlined)),
+                  ],
+                ),
                 filled: true,
                 fillColor: AppColors.paper,
                 border: OutlineInputBorder(borderRadius: BorderRadius.circular(10), borderSide: BorderSide.none),

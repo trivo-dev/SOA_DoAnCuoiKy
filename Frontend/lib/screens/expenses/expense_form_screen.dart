@@ -55,7 +55,7 @@ class _ExpenseFormScreenState extends State<ExpenseFormScreen> {
     super.initState();
     final expense = widget.expense;
     if (expense != null) {
-      _amount.text = expense.amount.round().toString();
+      _amount.text = _formatAmount(expense.amount.round().toString());
       _merchant.text = expense.merchant;
       _note.text = expense.note;
       _categoryId = expense.categoryId;
@@ -348,7 +348,14 @@ class _ExpenseFormScreenState extends State<ExpenseFormScreen> {
                     decoration: const InputDecoration(
                       labelText: 'Ghi chú',
                       alignLabelWithHint: true,
-                      prefixIcon: Icon(Icons.notes_outlined),
+                      prefixIcon: Align(
+                        alignment: Alignment.topCenter,
+                        heightFactor: 1,
+                        child: Padding(
+                          padding: EdgeInsets.only(top: 10),
+                          child: Icon(Icons.notes_outlined),
+                        ),
+                      ),
                     ),
                   ),
                   const SizedBox(height: 8),
@@ -435,7 +442,7 @@ class _ExpenseFormScreenState extends State<ExpenseFormScreen> {
       child: Column(
         crossAxisAlignment: CrossAxisAlignment.start,
         children: [
-          const Text('ẢNH HÓA ĐƠN · FIREBASE STORAGE', style: AppTheme.monoLabel),
+          const Text('ẢNH HÓA ĐƠN', style: AppTheme.monoLabel),
           const SizedBox(height: 8),
           if (_image != null)
             FutureBuilder<Uint8List>(
@@ -486,6 +493,33 @@ class _ExpenseFormScreenState extends State<ExpenseFormScreen> {
 
   String _money(int amount) =>
       '${amount.round().toString().replaceAllMapped(RegExp(r'\B(?=(\d{3})+(?!\d))'), (_) => '.')} đ';
+
+  String _formatAmount(String value) => value.replaceAllMapped(
+    RegExp(r'(\d)(?=(\d{3})+(?!\d))'),
+    (match) => '${match[1]}.',
+  );
+}
+
+class _ThousandsSeparatorInputFormatter extends TextInputFormatter {
+  @override
+  TextEditingValue formatEditUpdate(TextEditingValue oldValue, TextEditingValue newValue) {
+    final digits = newValue.text.replaceAll(RegExp(r'\D'), '');
+    if (digits.isEmpty) return const TextEditingValue(text: '');
+
+    final formatted = digits.replaceAllMapped(
+      RegExp(r'(\d)(?=(\d{3})+(?!\d))'),
+      (match) => '${match[1]}.',
+    );
+    final cursorOffset = newValue.selection.extentOffset.clamp(0, newValue.text.length).toInt();
+    final digitsBeforeCursor = newValue.text.substring(0, cursorOffset).replaceAll(RegExp(r'\D'), '').length;
+    var cursor = 0;
+    var countedDigits = 0;
+    while (cursor < formatted.length && countedDigits < digitsBeforeCursor) {
+      if (RegExp(r'\d').hasMatch(formatted[cursor])) countedDigits++;
+      cursor++;
+    }
+    return TextEditingValue(text: formatted, selection: TextSelection.collapsed(offset: cursor));
+  }
 }
 
 class _ThousandsSeparatorInputFormatter extends TextInputFormatter {

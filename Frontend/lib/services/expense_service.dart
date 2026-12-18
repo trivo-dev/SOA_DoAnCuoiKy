@@ -200,6 +200,12 @@ class ExpenseService {
       await _storageProvider().ref(path).putData(await image.readAsBytes(), metadata);
       return path;
     } on FirebaseException catch (error) {
+      if (error.code == 'unauthorized' || error.code == 'permission-denied') {
+        throw const ApiException(
+          'Firebase Storage đang từ chối quyền tải ảnh. Hãy đăng rules trong Frontend/storage.rules '
+          'lên đúng Firebase project, rồi đăng nhập lại ứng dụng.',
+        );
+      }
       throw ApiException('Không tải được ảnh lên Firebase Storage: ${error.message ?? error.code}');
     }
   }
