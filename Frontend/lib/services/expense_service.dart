@@ -92,19 +92,37 @@ class ExpenseService {
     String merchant = '',
     String note = '',
     XFile? receiptImage,
+    int? scanJobId,
   }) async {
     final imagePath = receiptImage == null ? null : await _uploadImage(receiptImage);
     try {
       final response = await _sendJson('POST', ApiConstants.expenses, {
         ..._payload(walletId, categoryId, amount, spentAt, merchant, note),
         'receipt_image_path': ?imagePath,
+        'scan_job_id': ?scanJobId,
       });
-      if (response.statusCode != 201) throw ApiException.fromResponse(response);
-      return ExpenseEntry.fromJson(jsonDecode(utf8.decode(response.bodyBytes)) as Map<String, dynamic>);
+      if (response.statusCode != 201 && response.statusCode != 200) throw ApiException.fromResponse(response);
+      final expense = ExpenseEntry.fromJson(jsonDecode(utf8.decode(response.bodyBytes)) as Map<String, dynamic>);
+      if (response.statusCode == 200 && imagePath != null && expense.receiptImagePath != imagePath) {
+        await _deleteImageQuietly(imagePath);
+      }
+      return expense;
     } catch (_) {
       if (imagePath != null) await _deleteImageQuietly(imagePath);
       rethrow;
     }
+  }
+
+  Future<Map<int, Map<String, dynamic>>> savedScanLinks(List<int> scanJobIds) async {
+    if (scanJobIds.isEmpty) return {};
+    final uri = Uri.parse('${ApiConstants.baseUrl}${ApiConstants.expenses}scan-links/')
+        .replace(queryParameters: {'scan_job_ids': scanJobIds.join(',')});
+    final response = await _client.send(
+      (client, token) => client.get(uri, headers: {'Authorization': 'Bearer $token'}),
+    );
+    if (response.statusCode != 200) throw ApiException.fromResponse(response);
+    final rows = jsonDecode(utf8.decode(response.bodyBytes)) as List<dynamic>;
+    return {for (final row in rows) (row as Map<String, dynamic>)['scan_job_id'] as int: row};
   }
 
   Future<ExpenseEntry> updateExpense({

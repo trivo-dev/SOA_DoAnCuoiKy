@@ -24,18 +24,18 @@ All events use the shared RabbitMQ envelope and transactional outbox. Events cor
 | `expense.created` | Expense → Wallet | Create/debit command; `expense_id`, `wallet_id`, `amount` |
 | `wallet.debited` | Wallet → Expense | Successful create reply; `expense_id`, `wallet_id`, `amount` |
 | `wallet.debit_rejected` | Wallet → Expense | Failed create/update command; `expense_id`, nullable `wallet_id`, `reason` |
-| `expense.update_requested` | Expense → Wallet | Update command; new full Expense snapshot including `wallet_id` and `amount` |
+| `expense.update_requested` | Expense → Wallet | Update command; full new Expense snapshot including `wallet_id` and `amount` |
 | `wallet.expense_updated` | Wallet → Expense | Successful update reply; `expense_id`, `wallet_id`, `amount` |
 | `expense.delete_requested` | Expense → Wallet | Delete/reversal command; `expense_id` |
 | `wallet.refunded` | Wallet → Expense | Successful reversal reply; `expense_id`, `wallet_id`, `amount` |
 | `expense.confirmed` / `expense.rejected` | Expense → downstream | Create outcome facts after Wallet reply |
 | `expense.updated` / `expense.deleted` | Expense → downstream | Update/delete facts after Wallet confirms the operation |
 
-The new `*_requested` commands keep Wallet instructions distinct from downstream facts. The updated contract document uses `expense.updated` and `expense.deleted` as Wallet commands, which would let Report observe a command before Wallet finishes. Expense therefore uses separate command names; the Wallet owner must implement these names and the two success replies before this revised contract is integrated.
+The `*_requested` commands keep Wallet instructions distinct from downstream facts. Wallet listens only to these commands and `expense.created`; it ignores the final `expense.updated` and `expense.deleted` facts so it cannot debit or refund twice. The shared contract currently assigns `expense.updated` and `expense.deleted` both command and downstream-fact meanings, and it does not define success replies for update/delete. Keep the distinct command/reply names above until the group resolves that contract gap.
 
-Wallet must process an update atomically: reverse the old ledger and apply the new debit in one transaction. If the new debit fails, Wallet must roll back the reversal and emit `wallet.debit_rejected`, leaving the original ledger intact. When `wallet_id` and `amount` are unchanged, Wallet should acknowledge the update without touching the ledger. A `wallet.balance_negative` notification may be emitted alongside a rejection, but Expense does not use it to resolve the saga.
+Wallet processes an update atomically: it reverses the old debit, then attempts the replacement debit, including when the amount and wallet are unchanged so the ledger reflects the edit. If the new debit fails, the old reversal remains and the update is rejected; Expense marks the record rejected because it is no longer charged. On success Wallet emits `wallet.expense_updated`; on rejection it emits `wallet.debit_rejected`. A `wallet.balance_negative` notification may be emitted alongside a rejection, but Expense does not use it to resolve the saga.
 
-Statuses are `pending`, `completed`, `rejected`, `cancel_pending`, and `cancelled`. Deleting a pending creation records the cancellation request and waits for Wallet's debit result: a successful debit triggers `expense.delete_requested`, while a rejection soft-cancels the expense. Deleting a completed expense waits for `wallet.refunded` before marking it cancelled and publishing `expense.deleted`. Editing a rejected expense creates a new expense ID. Editing a completed expense keeps its ID and old snapshot until Wallet confirms the atomic update; a rejected update preserves the old snapshot.
+Statuses are `pending`, `completed`, `rejected`, `cancel_pending`, and `cancelled`. Deleting a pending creation records the cancellation request and waits for Wallet's debit result: a successful debit triggers `expense.delete_requested`, while a rejection soft-cancels the expense. Deleting a completed expense waits for `wallet.refunded` before marking it cancelled and publishing `expense.deleted`. Editing a rejected expense creates a new expense ID. Editing a completed expense keeps its ID and old snapshot until Wallet confirms the update; if Wallet rejects it after reversing the old debit, Expense marks it rejected.
 
 ## Local development
 

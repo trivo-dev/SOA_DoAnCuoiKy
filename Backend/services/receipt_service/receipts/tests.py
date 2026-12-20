@@ -62,6 +62,22 @@ class ReceiptApiTests(APITestCase):
         self.assertTrue(receipt.image.name.startswith(f'receipts/{USER_ID}/'))
         self.assertTrue(response.data['image'].startswith('http'))
 
+    def test_upload_resizes_and_compresses_receipt_image(self):
+        buffer = io.BytesIO()
+        Image.new('RGB', (3200, 2400), color='white').save(buffer, format='JPEG', quality=95)
+        image = SimpleUploadedFile('large-receipt.png', buffer.getvalue(), content_type='image/jpeg')
+        self.authenticate()
+
+        response = self.client.post(self.list_url, {'image': image}, format='multipart')
+
+        self.assertEqual(response.status_code, status.HTTP_201_CREATED)
+        receipt = Receipt.objects.get(pk=response.data['id'])
+        self.assertTrue(receipt.image.name.endswith('.jpg'))
+        with receipt.image.open('rb') as saved_file:
+            with Image.open(saved_file) as saved_image:
+                self.assertLessEqual(max(saved_image.size), 1800)
+                self.assertEqual(saved_image.format, 'JPEG')
+
     def test_image_url_uses_gateway_host(self):
         self.authenticate()
         response = self.client.post(

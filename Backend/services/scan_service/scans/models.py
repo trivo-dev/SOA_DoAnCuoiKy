@@ -10,6 +10,8 @@ class ScanJob(models.Model):
 
     user_id = models.PositiveBigIntegerField(db_index=True)
     receipt_id = models.PositiveBigIntegerField(db_index=True)
+    # False on pre-tracking jobs whose historical expense link cannot be inferred safely.
+    save_tracking = models.BooleanField(default=False)
     # Relative path within the read-only receipt-media volume, e.g. receipts/42/a.jpg.
     image_key = models.CharField(max_length=512)
     status = models.CharField(max_length=16, choices=Status.choices, default=Status.QUEUED, db_index=True)
