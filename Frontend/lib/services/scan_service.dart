@@ -14,6 +14,19 @@ class ScanService {
 
   final AuthorizedClient _client;
 
+  Future<List<ScanJob>> listScans() async {
+    final response = await _client.send(
+      (client, token) => client.get(
+        Uri.parse('${ApiConstants.baseUrl}${ApiConstants.scans}'),
+        headers: {'Authorization': 'Bearer $token'},
+      ),
+    );
+    if (response.statusCode != 200) throw ApiException.fromResponse(response);
+    final decoded = jsonDecode(utf8.decode(response.bodyBytes));
+    final rows = decoded is List ? decoded : (decoded as Map<String, dynamic>)['results'] as List<dynamic>;
+    return rows.map((row) => ScanJob.fromJson(row as Map<String, dynamic>)).toList();
+  }
+
   Future<ScanJob> createScan(int receiptId) async {
     final response = await _client.send(
       (client, token) => client.post(
@@ -51,24 +64,12 @@ class ScanService {
     return job;
   }
 
-  Future<void> submitFeedback(
-    int scanId, {
-    required String merchant,
-    required int totalAmount,
-    required DateTime spentAt,
-    required String categorySlug,
-  }) async {
-    final date = '${spentAt.year.toString().padLeft(4, '0')}-${spentAt.month.toString().padLeft(2, '0')}-${spentAt.day.toString().padLeft(2, '0')}';
+  Future<void> submitFeedback(int scanId, {required int totalAmount}) async {
     final response = await _client.send(
       (client, token) => client.post(
         Uri.parse('${ApiConstants.baseUrl}${ApiConstants.scans}$scanId/feedback/'),
         headers: {'Authorization': 'Bearer $token', 'Content-Type': 'application/json'},
-        body: jsonEncode({
-          'merchant': merchant,
-          'total_amount': totalAmount,
-          'spent_at': date,
-          'category_slug': categorySlug,
-        }),
+        body: jsonEncode({'total_amount': totalAmount}),
       ),
     );
     if (response.statusCode != 200) throw ApiException.fromResponse(response);

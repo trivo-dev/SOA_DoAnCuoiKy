@@ -60,7 +60,7 @@ class _ReceiptPreviewScreenState extends State<ReceiptPreviewScreen> {
         Navigator.of(context).pop(receipt);
         return;
       }
-      setState(() => _scanStage = 'Đang đọc nội dung hóa đơn...');
+      setState(() => _scanStage = 'Đang đọc tổng tiền hóa đơn...');
       final scanJob = await widget.scanService!.scanReceipt(receipt.id);
       if (!mounted) return;
       Navigator.of(context).pop(ReceiptScanCapture(receipt: receipt, scanJob: scanJob, image: widget.image));
@@ -74,13 +74,9 @@ class _ReceiptPreviewScreenState extends State<ReceiptPreviewScreen> {
           id: 0,
           receiptId: receipt.id,
           status: 'failed',
-          merchant: '',
           totalAmount: null,
-          spentAt: null,
-          categorySlug: '',
           confidence: const {},
-          needsReview: const ['total_amount', 'spent_at', 'merchant', 'category'],
-          rawText: const [],
+          needsReview: const ['total_amount'],
           error: error.message,
         );
         Navigator.of(context).pop(ReceiptScanCapture(receipt: receipt, scanJob: fallbackJob, image: widget.image));

@@ -65,7 +65,6 @@ class _ExpenseFormScreenState extends State<ExpenseFormScreen> {
       final scan = widget.scanJob!;
       if (scan.totalAmount != null) _amount.text = scan.totalAmount.toString();
       _merchant.text = scan.merchant;
-      if (scan.spentAt != null) _spentAt = DateUtils.dateOnly(scan.spentAt!.toLocal());
       _image = widget.initialImage;
     }
     _loadOptions();
@@ -86,10 +85,7 @@ class _ExpenseFormScreenState extends State<ExpenseFormScreen> {
       setState(() {
         _categories = results[0] as List<ExpenseCategory>;
         _wallets = results[1] as List<WalletChoice>;
-        final suggestedCategory = _categories
-            .where((category) => category.slug == widget.scanJob?.categorySlug)
-            .firstOrNull;
-        _categoryId ??= suggestedCategory?.id ?? _categories.firstOrNull?.id;
+        _categoryId ??= _categories.firstOrNull?.id;
         if (_walletId != null && !_wallets.any((wallet) => wallet.id == _walletId)) _walletId = null;
         _walletId ??= _wallets.firstOrNull?.id;
       });
@@ -104,7 +100,7 @@ class _ExpenseFormScreenState extends State<ExpenseFormScreen> {
 
   Future<void> _pickImage(ImageSource source) async {
     try {
-      final selected = await _picker.pickImage(source: source, maxWidth: 1800, imageQuality: 85);
+      final selected = await _picker.pickImage(source: source, maxWidth: 1600, imageQuality: 80);
       if (selected != null && mounted) {
         setState(() {
           _image = selected;
@@ -191,6 +187,7 @@ class _ExpenseFormScreenState extends State<ExpenseFormScreen> {
           merchant: _merchant.text,
           note: _note.text,
           receiptImage: _image,
+          scanJobId: widget.scanJob?.id,
         );
       }
       if (!_isEditing &&
@@ -198,21 +195,12 @@ class _ExpenseFormScreenState extends State<ExpenseFormScreen> {
           widget.scanJob!.id > 0 &&
           widget.scanJob!.status != 'queued' &&
           widget.scanJob!.status != 'processing') {
-        final selectedCategory = _categories.where((category) => category.id == _categoryId).firstOrNull;
-        if (selectedCategory != null) {
-          try {
-            await _scanService
-                .submitFeedback(
-                  widget.scanJob!.id,
-                  merchant: _merchant.text.trim(),
-                  totalAmount: amount,
-                  spentAt: _spentAt,
-                  categorySlug: selectedCategory.slug,
-                )
-                .timeout(const Duration(seconds: 3));
-          } catch (_) {
-            // Saving the expense must not depend on the OCR feedback endpoint.
-          }
+        try {
+          await _scanService
+              .submitFeedback(widget.scanJob!.id, totalAmount: amount)
+              .timeout(const Duration(seconds: 3));
+        } catch (_) {
+          // Saving the expense must not depend on the OCR feedback endpoint.
         }
       }
       if (!mounted) return;
@@ -267,21 +255,13 @@ class _ExpenseFormScreenState extends State<ExpenseFormScreen> {
               child: ListView(
                 padding: const EdgeInsets.fromLTRB(20, 12, 20, 32),
                 children: [
-                  if (widget.scanJob != null) ...[
-                    _buildScanNotice(),
-                    const SizedBox(height: 16),
-                  ],
+                  if (widget.scanJob != null) ...[_buildScanNotice(), const SizedBox(height: 16)],
                   TextFormField(
                     controller: _amount,
                     keyboardType: TextInputType.number,
-                    inputFormatters: [
-                      FilteringTextInputFormatter.digitsOnly,
-                      _ThousandsSeparatorInputFormatter(),
-                    ],
+                    inputFormatters: [FilteringTextInputFormatter.digitsOnly, _ThousandsSeparatorInputFormatter()],
                     decoration: InputDecoration(
-                      labelText: _needsReview('total_amount')
-                          ? 'Cần kiểm tra · Số tiền'
-                          : 'Số tiền',
+                      labelText: _needsReview('total_amount') ? 'Cần kiểm tra · Số tiền' : 'Số tiền',
                       suffixText: 'đ',
                       prefixIcon: Icon(Icons.payments_outlined),
                     ),
@@ -334,9 +314,7 @@ class _ExpenseFormScreenState extends State<ExpenseFormScreen> {
                     controller: _merchant,
                     textCapitalization: TextCapitalization.sentences,
                     decoration: InputDecoration(
-                      labelText: _needsReview('merchant')
-                          ? 'Cần kiểm tra · Cửa hàng / nơi chi'
-                          : 'Cửa hàng / nơi chi',
+                      labelText: _needsReview('merchant') ? 'Cần kiểm tra · Cửa hàng / nơi chi' : 'Cửa hàng / nơi chi',
                       prefixIcon: Icon(Icons.storefront_outlined),
                     ),
                   ),
@@ -351,10 +329,7 @@ class _ExpenseFormScreenState extends State<ExpenseFormScreen> {
                       prefixIcon: Align(
                         alignment: Alignment.topCenter,
                         heightFactor: 1,
-                        child: Padding(
-                          padding: EdgeInsets.only(top: 10),
-                          child: Icon(Icons.notes_outlined),
-                        ),
+                        child: Padding(padding: EdgeInsets.only(top: 10), child: Icon(Icons.notes_outlined)),
                       ),
                     ),
                   ),
@@ -494,31 +469,33 @@ class _ExpenseFormScreenState extends State<ExpenseFormScreen> {
   String _money(int amount) =>
       '${amount.round().toString().replaceAllMapped(RegExp(r'\B(?=(\d{3})+(?!\d))'), (_) => '.')} đ';
 
-  String _formatAmount(String value) => value.replaceAllMapped(
-    RegExp(r'(\d)(?=(\d{3})+(?!\d))'),
-    (match) => '${match[1]}.',
-  );
+  String _formatAmount(String value) =>
+      value.replaceAllMapped(RegExp(r'(\d)(?=(\d{3})+(?!\d))'), (match) => '${match[1]}.');
 }
 
 class _ThousandsSeparatorInputFormatter extends TextInputFormatter {
+  static final _nonDigits = RegExp(r'\D');
+  static final _thousandsPattern = RegExp(r'(\d)(?=(\d{3})+(?!\d))');
+
   @override
   TextEditingValue formatEditUpdate(TextEditingValue oldValue, TextEditingValue newValue) {
-    final digits = newValue.text.replaceAll(RegExp(r'\D'), '');
+    final digits = newValue.text.replaceAll(_nonDigits, '');
     if (digits.isEmpty) return const TextEditingValue(text: '');
 
-    final formatted = digits.replaceAllMapped(
-      RegExp(r'(\d)(?=(\d{3})+(?!\d))'),
-      (match) => '${match[1]}.',
-    );
+    final formatted = digits.replaceAllMapped(_thousandsPattern, (match) => '${match[1]}.');
     final cursorOffset = newValue.selection.extentOffset.clamp(0, newValue.text.length).toInt();
-    final digitsBeforeCursor = newValue.text.substring(0, cursorOffset).replaceAll(RegExp(r'\D'), '').length;
-    var cursor = 0;
+    final digitsBeforeCursor = newValue.text.substring(0, cursorOffset).replaceAll(_nonDigits, '').length;
+
+    var formattedCursor = 0;
     var countedDigits = 0;
-    while (cursor < formatted.length && countedDigits < digitsBeforeCursor) {
-      if (RegExp(r'\d').hasMatch(formatted[cursor])) countedDigits++;
-      cursor++;
+    while (formattedCursor < formatted.length && countedDigits < digitsBeforeCursor) {
+      if (!_nonDigits.hasMatch(formatted[formattedCursor])) countedDigits++;
+      formattedCursor++;
     }
-    return TextEditingValue(text: formatted, selection: TextSelection.collapsed(offset: cursor));
+
+    return TextEditingValue(
+      text: formatted,
+      selection: TextSelection.collapsed(offset: formattedCursor),
+    );
   }
 }
-
