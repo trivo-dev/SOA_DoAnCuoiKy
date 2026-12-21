@@ -16,6 +16,8 @@ $services = @(
     @{ Name = 'receipt_service'; Port = 8002; HasDb = $true },
     @{ Name = 'expense_service'; Port = 8003; HasDb = $true; Workers = @('relay_outbox', 'consume_events') },
     @{ Name = 'wallet_service'; Port = 8005; HasDb = $true; Workers = @('consume_events', 'relay_outbox') },
+    @{ Name = 'report_service'; Port = 8004; HasDb = $true; Workers = @('relay_outbox', 'consume_events') },
+    @{ Name = 'scan_service'; Port = 8006; HasDb = $true; Workers = @('relay_outbox', 'run_scan_worker') },
     @{ Name = 'notification_service'; Port = 8007; HasDb = $true; Workers = @('consume_events', 'send_reminders --loop') },
     @{ Name = 'gateway'; Port = 8000; HasDb = $false }
 )

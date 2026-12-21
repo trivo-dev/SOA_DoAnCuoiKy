@@ -3,3 +3,9 @@
 .vscode/
 .DS_Store
 Thumbs.db
+
+# Local Firebase configuration and service-account private keys
+Backend/.env
+Frontend/android/app/google-services.json
+**/*firebase-adminsdk*.json
+**/*service-account*.json

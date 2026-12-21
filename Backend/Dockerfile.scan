@@ -1,0 +1,25 @@
+FROM python:3.12-slim
+
+ENV PYTHONDONTWRITEBYTECODE=1 PYTHONUNBUFFERED=1 OMP_THREAD_LIMIT=1
+WORKDIR /app
+
+RUN apt-get update \
+    && apt-get install -y --no-install-recommends tesseract-ocr tesseract-ocr-vie tesseract-ocr-eng \
+    && rm -rf /var/lib/apt/lists/*
+
+COPY requirements.txt scan-requirements.txt ./
+RUN pip install --no-cache-dir -r requirements.txt -r scan-requirements.txt \
+    && tesseract --list-langs | grep -qx vie \
+    && tesseract --list-langs | grep -qx eng
+
+COPY docker/serve.sh /usr/local/bin/serve
+COPY soa_common ./soa_common
+COPY services ./services
+
+RUN chmod +x /usr/local/bin/serve \
+    && useradd --create-home app \
+    && mkdir -p services/receipt_service/media \
+    && chown -R app:app /home/app services/receipt_service/media
+USER app
+
+CMD ["serve"]

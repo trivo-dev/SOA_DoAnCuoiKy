@@ -31,7 +31,7 @@ ExpenseSnap/
 └── docs/
 ```
 
-Các service `expense` (8003), `report` (8004) và `scan` (8006) đang được phát triển. `wallet-service` (8005) quản lý ví, khoản thu, chuyển ví, sổ cái và tham gia saga chi tiêu qua RabbitMQ.
+Các service `expense` (8003), `report` (8004), `wallet` (8005) và `scan` (8006) cung cấp khoản chi, thống kê/ngân sách, quản lý ví và OCR. Wallet tham gia saga chi tiêu qua RabbitMQ.
 
 ## Yêu cầu
 
@@ -52,16 +52,16 @@ pip install -r requirements.txt
 Copy-Item .env.example .env
 ```
 
-Nếu PowerShell báo *"running scripts is disabled"*: chạy `Set-ExecutionPolicy -Scope CurrentUser RemoteSigned`.
+Nếu PowerShell báo _"running scripts is disabled"_: chạy `Set-ExecutionPolicy -Scope CurrentUser RemoteSigned`.
 
 Điền `Backend/.env`:
 
-| Biến | Giá trị |
-|------|---------|
-| `DJANGO_SECRET_KEY`, `JWT_SIGNING_KEY`, `SERVICE_REGISTRY_TOKEN` | Ba chuỗi ngẫu nhiên khác nhau: `python -c "import secrets; print(secrets.token_urlsafe(48))"` |
-| `GOOGLE_APPLICATION_CREDENTIALS` | Đường dẫn file key Firebase Admin (Firebase Console → Project settings → Service accounts → Generate new private key). Để file **ngoài** repo, **không commit**. |
-| `FIREBASE_CREDENTIALS_FILE` | Chỉ cần khi chạy Docker: cùng đường dẫn với dòng trên, để gắn file key vào container |
-| `EMAIL_HOST_USER`, `EMAIL_HOST_PASSWORD`, `DEFAULT_FROM_EMAIL` | Gmail và App Password, dùng gửi OTP quên mật khẩu |
+| Biến                                                             | Giá trị                                                                                                                                                          |
+| ---------------------------------------------------------------- | ---------------------------------------------------------------------------------------------------------------------------------------------------------------- |
+| `DJANGO_SECRET_KEY`, `JWT_SIGNING_KEY`, `SERVICE_REGISTRY_TOKEN` | Ba chuỗi ngẫu nhiên khác nhau: `python -c "import secrets; print(secrets.token_urlsafe(48))"`                                                                    |
+| `GOOGLE_APPLICATION_CREDENTIALS`                                 | Đường dẫn file key Firebase Admin (Firebase Console → Project settings → Service accounts → Generate new private key). Để file **ngoài** repo, **không commit**. |
+| `FIREBASE_CREDENTIALS_FILE`                                      | Chỉ cần khi chạy Docker: cùng đường dẫn với dòng trên, để gắn file key vào container                                                                             |
+| `EMAIL_HOST_USER`, `EMAIL_HOST_PASSWORD`, `DEFAULT_FROM_EMAIL`   | Gmail và App Password, dùng gửi OTP quên mật khẩu                                                                                                                |
 
 ### 2. Frontend
 
@@ -82,7 +82,7 @@ keytool -list -v -alias androiddebugkey -keystore "$env:USERPROFILE\.android\deb
 
 Ngoài `google-services.json` và file key Firebase Admin ở trên, cần làm một lần cho cả project:
 
-1. Firebase Console → Project settings → **Cloud Messaging**: kiểm tra *Firebase Cloud Messaging API (V1)* ở trạng thái **Enabled**. Nếu chưa, bấm menu ⋮ → Manage API in Google Cloud Console → **Enable**.
+1. Firebase Console → Project settings → **Cloud Messaging**: kiểm tra _Firebase Cloud Messaging API (V1)_ ở trạng thái **Enabled**. Nếu chưa, bấm menu ⋮ → Manage API in Google Cloud Console → **Enable**.
 2. Dùng máy ảo thì chọn image có **Google Play**, vì FCM cần Google Play services.
 3. Đăng nhập app và bấm **Cho phép** khi app xin quyền thông báo (Android 13 trở lên).
 
@@ -91,6 +91,18 @@ Thử nhanh khi backend đang chạy: `python manage.py send_reminders` trong `B
 Hiện chỉ hỗ trợ Android. iOS cần thêm APNs key và bật Push Notifications trong Xcode; web cần khóa VAPID. Trên các nền tảng đó hộp thư trong app vẫn dùng được.
 
 ## Chạy hằng ngày
+
+### Chạy backend bằng Docker Compose
+
+Compose trong nhánh này chạy bốn service hiện có: Registry, Auth, Receipt và Gateway. Mỗi service giữ SQLite riêng trong named volume; ảnh hóa đơn dùng volume riêng. Firebase Admin credentials được mount chỉ đọc vào Auth container.
+
+```powershell
+cd Backend
+docker compose up -d --build
+docker compose ps
+```
+
+Gateway dùng tại <http://127.0.0.1:8000>; danh mục service tại <http://127.0.0.1:8000/api/services/>. Chạy Flutter theo hướng dẫn bên dưới. Dừng backend bằng `docker compose down`; lệnh này giữ dữ liệu. Không thêm `-v` nếu muốn giữ database và ảnh.
 
 ### Cách 1 – Docker Compose
 
@@ -144,13 +156,17 @@ Xác thực bằng header `Authorization: Bearer <access>`. Hợp đồng đầy
 | GET / POST | `/api/receipts/` | Danh sách / upload ảnh hóa đơn (multipart, trường `image`, tối đa 10MB) |
 | GET / DELETE | `/api/receipts/<id>/` | Xem / xóa ảnh hóa đơn |
 | GET | `/api/receipts/stats/` | Số hóa đơn tổng và hôm nay |
-| GET / POST | `/api/wallets/` | Danh sách ví (tự tạo ví Tiền mặt mặc định) / tạo ví (`name`, `type`, `opening_balance`, `note`; kết nối trình diễn dùng `connection_provider`, `connection_identifier` đã che và `is_demo_connection`) |
+| GET | `/api/summary/?period=day/week/month/year&date=YYYY-MM-DD` | Tổng chi, so sánh kỳ trước, nhóm theo danh mục và theo ngày trong kỳ |
+| GET | `/api/summary/daily/?date=YYYY-MM-DD` | Tổng chi và danh mục trong một ngày |
+| GET / POST | `/api/budgets/` | Danh sách / tạo ngân sách theo tháng (có thể giới hạn theo danh mục) |
+| GET / PUT / DELETE | `/api/budgets/<id>/` | Xem / sửa / xóa ngân sách của bạn |
+| GET / POST | `/api/wallets/` | Danh sách ví / tạo ví (`name`, `type`, `opening_balance`, `note`) |
 | GET | `/api/wallets/account/` | ID tài khoản hiện tại để nhận chuyển tiền nội bộ |
-| GET / PATCH / DELETE | `/api/wallets/<id>/` | Xem, sửa thông tin và số dư (ghi sổ điều chỉnh), lưu trữ ví |
+| GET / PATCH / DELETE | `/api/wallets/<id>/` | Xem, sửa thông tin/số dư, lưu trữ ví |
 | GET | `/api/wallets/summary/` | Tổng số dư và số ví đang hoạt động |
 | GET | `/api/wallets/<id>/ledger/` | Sổ cái của ví |
-| GET / POST | `/api/incomes/` | Danh sách / ghi khoản thu (`wallet_id`, `amount`, `description`, `idempotency_key`) |
-| GET / POST | `/api/transfers/` | Danh sách / chuyển tiền (`source_wallet_id`, `destination_wallet_id`, `amount`, `note`, `idempotency_key`; thêm `recipient_user_id` cho tài khoản khác) |
+| GET / POST | `/api/incomes/` | Danh sách / ghi khoản thu |
+| GET / POST | `/api/transfers/` | Danh sách / chuyển tiền nội bộ |
 | POST | `/api/devices/` | Đăng ký thiết bị nhận thông báo đẩy (`fcm_token`, `platform`: `android`/`ios`/`web`) |
 | DELETE | `/api/devices/<token>/` | Hủy thiết bị khi đăng xuất |
 | GET | `/api/notifications/?unread=&page=` | Hộp thư 30 ngày gần nhất, 20 mục mỗi trang |
@@ -169,6 +185,10 @@ python -m django test soa_common --settings=soa_common.messaging.test_settings
 # Backend: chạy trong từng thư mục Backend/services/<service>/
 python manage.py test
 
+# Kiểm thử tích hợp qua Gateway (cài Backend/api_tests/requirements.txt và cấu hình .env.test)
+cd Backend/api_tests
+pytest -v
+
 # Frontend
 cd Frontend
 flutter analyze
@@ -177,16 +197,16 @@ flutter test
 
 ## Lỗi thường gặp
 
-| Hiện tượng | Cách xử lý |
-|------------|-----------|
-| Đăng nhập/đăng ký xong bị đăng xuất ngay | Đọc thông báo cuối màn hình. Thường do thiếu file key Firebase, backend chưa chạy, hoặc chưa `adb reverse` |
-| *"Token used too early … clock"* | Đồng hồ máy chạy backend bị lệch: bật Settings → Time & language → Set time automatically → Sync now |
-| *"Không kết nối được máy chủ"* | Backend chưa chạy, hoặc thiếu `adb reverse` (dùng `run_app.ps1`) |
-| *"Dịch vụ … tạm thời không khả dụng"* | Service đó chưa chạy hoặc đang báo lỗi (`docker compose ps`, hoặc xem cửa sổ của nó). Vừa khởi động thì chờ tối đa 20 giây để service đăng ký với registry |
-| `docker compose up` báo *port is already allocated* | Container `rabbitmq` riêng hoặc `run_services.ps1` đang chạy. Tắt đi, hoặc đổi `GATEWAY_PUBLIC_PORT`, `RABBITMQ_MANAGEMENT_PORT` trong `Backend/.env` |
-| Có thông báo trong hộp thư nhưng điện thoại không rung | Xem log `notification-consumer`: *"Chưa cấu hình Firebase"* là thiếu file key. Không có dòng nào thì app chưa đăng ký được thiết bị |
-| Không có thông báo nào | Xem queue tại <http://127.0.0.1:15672>: sự kiện nằm trong `notification-service.dead` là sai hợp đồng, lý do có trong log của consumer |
-| Google: `[16] Account reauth failed` | Chưa thêm SHA-1 của máy vào Firebase |
-| `flutter run` không thấy điện thoại | `adb devices`. Nếu `unauthorized` thì bấm Cho phép trên điện thoại; nếu `offline` thì `adb kill-server` rồi cắm lại cáp |
+| Hiện tượng                                             | Cách xử lý                                                                                                                                                 |
+| ------------------------------------------------------ | ---------------------------------------------------------------------------------------------------------------------------------------------------------- |
+| Đăng nhập/đăng ký xong bị đăng xuất ngay               | Đọc thông báo cuối màn hình. Thường do thiếu file key Firebase, backend chưa chạy, hoặc chưa `adb reverse`                                                 |
+| _"Token used too early … clock"_                       | Đồng hồ máy chạy backend bị lệch: bật Settings → Time & language → Set time automatically → Sync now                                                       |
+| _"Không kết nối được máy chủ"_                         | Backend chưa chạy, hoặc thiếu `adb reverse` (dùng `run_app.ps1`)                                                                                           |
+| _"Dịch vụ … tạm thời không khả dụng"_                  | Service đó chưa chạy hoặc đang báo lỗi (`docker compose ps`, hoặc xem cửa sổ của nó). Vừa khởi động thì chờ tối đa 20 giây để service đăng ký với registry |
+| `docker compose up` báo _port is already allocated_    | Container `rabbitmq` riêng hoặc `run_services.ps1` đang chạy. Tắt đi, hoặc đổi `GATEWAY_PUBLIC_PORT`, `RABBITMQ_MANAGEMENT_PORT` trong `Backend/.env`      |
+| Có thông báo trong hộp thư nhưng điện thoại không rung | Xem log `notification-consumer`: _"Chưa cấu hình Firebase"_ là thiếu file key. Không có dòng nào thì app chưa đăng ký được thiết bị                        |
+| Không có thông báo nào                                 | Xem queue tại <http://127.0.0.1:15672>: sự kiện nằm trong `notification-service.dead` là sai hợp đồng, lý do có trong log của consumer                     |
+| Google: `[16] Account reauth failed`                   | Chưa thêm SHA-1 của máy vào Firebase                                                                                                                       |
+| `flutter run` không thấy điện thoại                    | `adb devices`. Nếu `unauthorized` thì bấm Cho phép trên điện thoại; nếu `offline` thì `adb kill-server` rồi cắm lại cáp                                    |
 
 Quy ước code, đặt tên nhánh và quy trình Git: [CODINGCONVENTION.md](CODINGCONVENTION.md).

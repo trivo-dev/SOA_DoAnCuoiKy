@@ -65,6 +65,25 @@ class ExpenseApiTests(APITestCase):
         other = Expense.objects.create(user_id=99, wallet_id=9, category=self.category, amount=1, spent_at=date.today())
         self.assertEqual(self.client.get(reverse('expense-detail', args=[other.pk])).status_code, 404)
 
+    def test_scan_save_is_idempotent_and_scan_links_are_user_scoped(self):
+        payload = {**self.data, 'scan_job_id': 812}
+        first = self.client.post(self.list_url, payload, format='json')
+        second = self.client.post(self.list_url, payload, format='json')
+
+        self.assertEqual(first.status_code, status.HTTP_201_CREATED)
+        self.assertEqual(second.status_code, status.HTTP_200_OK)
+        self.assertEqual(second.data['id'], first.data['id'])
+        self.assertEqual(Expense.objects.filter(user_id=USER_ID, scan_job_id=812).count(), 1)
+        links = self.client.get(reverse('expense-scan-links'), {'scan_job_ids': '812,813'})
+        self.assertEqual(links.status_code, status.HTTP_200_OK)
+        self.assertEqual([item['scan_job_id'] for item in links.data], [812])
+
+        self.client.credentials(HTTP_AUTHORIZATION=f'Bearer {make_access_token(99)}')
+        self.assertEqual(
+            self.client.get(reverse('expense-scan-links'), {'scan_job_ids': '812'}).data,
+            [],
+        )
+
     def test_delete_pending_waits_for_debit_result(self):
         expense = self.create_expense(status=Expense.Status.PENDING, pending_action=Expense.PendingAction.CREATE)
         ExpenseOperation.objects.create(expense=expense, user_id=USER_ID, action=ExpenseOperation.Action.CREATE)
@@ -80,7 +99,7 @@ class ExpenseApiTests(APITestCase):
         expense.refresh_from_db()
         self.assertEqual(response.status_code, 202)
         self.assertEqual(expense.status, Expense.Status.CANCEL_PENDING)
-        self.assertEqual(OutboxEvent.objects.get().event_type, 'expense.cancelled')
+        self.assertEqual(OutboxEvent.objects.get().event_type, 'expense.delete_requested')
 
     def test_rejected_edit_creates_new_expense_id(self):
         original = self.create_expense(status=Expense.Status.REJECTED)
@@ -88,6 +107,14 @@ class ExpenseApiTests(APITestCase):
         self.assertEqual(response.status_code, 202)
         self.assertNotEqual(response.data['id'], original.pk)
         self.assertEqual(Expense.objects.get(pk=original.pk).status, Expense.Status.REJECTED)
+
+    def test_rejected_scan_expense_transfers_scan_link_to_retry(self):
+        original = self.create_expense(status=Expense.Status.REJECTED, scan_job_id=813)
+        response = self.client.patch(reverse('expense-detail', args=[original.pk]), {'amount': 51000}, format='json')
+        original.refresh_from_db()
+        self.assertEqual(response.status_code, 202)
+        self.assertIsNone(original.scan_job_id)
+        self.assertEqual(Expense.objects.get(pk=response.data['id']).scan_job_id, 813)
 
 
 class ExpenseSagaTests(APITestCase):
@@ -117,29 +144,29 @@ class ExpenseSagaTests(APITestCase):
         self.assertTrue(OutboxEvent.objects.filter(event_type='expense.confirmed').exists())
         self.assertTrue(ProcessedEvent.objects.exists())
 
-    def test_rejection_uses_wallet_event_without_republishing(self):
-        self.process('expense.rejected', {'expense_id': self.expense.pk, 'reason': 'Insufficient balance'})
+    def test_wallet_rejection_marks_expense_rejected_and_publishes_fact(self):
+        self.process('wallet.debit_rejected', {'expense_id': self.expense.pk, 'reason': 'Insufficient balance'})
         self.expense.refresh_from_db()
         self.assertEqual(self.expense.status, Expense.Status.REJECTED)
-        self.assertFalse(OutboxEvent.objects.filter(event_type='expense.rejected').exists())
+        self.assertTrue(OutboxEvent.objects.filter(event_type='expense.rejected').exists())
 
     def test_pending_delete_sends_cancel_only_after_debit(self):
         self.expense.cancel_requested = True
         self.expense.pending_action = Expense.PendingAction.DELETE
         self.expense.save()
         self.process('wallet.debited', {'expense_id': self.expense.pk, 'wallet_id': 9, 'amount': 45000})
-        self.assertTrue(OutboxEvent.objects.filter(event_type='expense.cancelled').exists())
+        self.assertTrue(OutboxEvent.objects.filter(event_type='expense.delete_requested').exists())
         self.assertEqual(ExpenseOperation.objects.filter(expense=self.expense, status='pending').count(), 1)
 
     def test_pending_delete_on_rejection_soft_cancels(self):
         self.expense.cancel_requested = True
         self.expense.save()
-        self.process('expense.rejected', {'expense_id': self.expense.pk, 'reason': 'Rejected'})
+        self.process('wallet.debit_rejected', {'expense_id': self.expense.pk, 'reason': 'Rejected'})
         self.expense.refresh_from_db()
         self.assertEqual(self.expense.status, Expense.Status.CANCELLED)
         self.assertTrue(self.expense.is_deleted)
 
-    def test_completed_edit_refunds_old_then_creates_replacement_id(self):
+    def test_completed_edit_waits_for_wallet_ack_and_keeps_expense_id(self):
         self.expense.status = Expense.Status.COMPLETED
         self.expense.pending_action = ''
         self.expense.save()
@@ -151,14 +178,46 @@ class ExpenseSagaTests(APITestCase):
             reverse('expense-detail', args=[self.expense.pk]), {'amount': 51000}, format='json',
         )
         self.assertEqual(response.status_code, 202)
-        self.assertEqual(OutboxEvent.objects.filter(event_type='expense.cancelled').count(), 1)
-        self.process('wallet.refunded', {'expense_id': self.expense.pk, 'wallet_id': 9, 'amount': 45000})
         self.expense.refresh_from_db()
-        replacement = Expense.objects.exclude(pk=self.expense.pk).get()
-        self.assertEqual(self.expense.status, Expense.Status.CANCELLED)
-        self.assertEqual(replacement.status, Expense.Status.PENDING)
-        self.assertEqual(replacement.amount, 51000)
-        self.assertTrue(OutboxEvent.objects.filter(event_type='expense.created').exists())
+        self.assertEqual(self.expense.amount, 45000)
+        command = OutboxEvent.objects.get(event_type='expense.update_requested')
+        self.assertEqual(command.body['data']['expense_id'], self.expense.pk)
+        self.assertEqual(command.body['data']['wallet_id'], 9)
+        self.assertEqual(command.body['data']['amount'], 51000)
+        self.assertIn('spent_at', command.body['data'])
+
+        self.process('wallet.expense_updated', {'expense_id': self.expense.pk, 'wallet_id': 9, 'amount': 51000})
+        self.expense.refresh_from_db()
+        self.assertEqual(self.expense.status, Expense.Status.COMPLETED)
+        self.assertEqual(self.expense.amount, 51000)
+        self.assertFalse(Expense.objects.exclude(pk=self.expense.pk).exists())
+        self.assertTrue(OutboxEvent.objects.filter(event_type='expense.updated').exists())
+
+    def test_rejected_update_keeps_old_expense_snapshot(self):
+        self.expense.status = Expense.Status.COMPLETED
+        self.expense.pending_action = Expense.PendingAction.UPDATE
+        self.expense.save()
+        self.operation.status = ExpenseOperation.Status.CONFIRMED
+        self.operation.save()
+        ExpenseOperation.objects.create(
+            expense=self.expense,
+            user_id=USER_ID,
+            action=ExpenseOperation.Action.UPDATE,
+            previous_data={'expense_id': self.expense.pk, 'wallet_id': 9, 'amount': 45000},
+            requested_data={'expense_id': self.expense.pk, 'wallet_id': 9, 'amount': 51000},
+        )
+
+        self.process('wallet.debit_rejected', {
+            'expense_id': self.expense.pk,
+            'wallet_id': 9,
+            'reason': 'Insufficient wallet balance.',
+        })
+
+        self.expense.refresh_from_db()
+        self.assertEqual(self.expense.status, Expense.Status.REJECTED)
+        self.assertEqual(self.expense.amount, 45000)
+        self.assertEqual(self.expense.pending_action, '')
+        self.assertTrue(OutboxEvent.objects.filter(event_type='expense.rejected').exists())
 
     def test_refund_cancels_and_emits_report_fact(self):
         self.expense.status = Expense.Status.CANCEL_PENDING
@@ -166,7 +225,7 @@ class ExpenseSagaTests(APITestCase):
         self.expense.save()
         self.operation.status = ExpenseOperation.Status.PENDING
         self.operation.action = ExpenseOperation.Action.DELETE
-        self.operation.previous_data = {'expense_id': self.expense.pk, 'amount': 45000}
+        self.operation.previous_data = {'expense_id': self.expense.pk, 'wallet_id': 9, 'amount': 45000}
         self.operation.save()
         self.process('wallet.refunded', {'expense_id': self.expense.pk, 'wallet_id': 9, 'amount': 45000})
         self.expense.refresh_from_db()

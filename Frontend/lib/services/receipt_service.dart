@@ -15,6 +15,18 @@ class ReceiptService {
 
   final AuthorizedClient _client;
 
+  Future<int> getReceiptCount() async {
+    final response = await _client.send(
+      (client, token) => client.get(
+        Uri.parse('${ApiConstants.baseUrl}${ApiConstants.receipts}stats/'),
+        headers: {'Authorization': 'Bearer $token'},
+      ),
+    );
+    if (response.statusCode != 200) throw ApiException.fromResponse(response);
+    final body = jsonDecode(utf8.decode(response.bodyBytes)) as Map<String, dynamic>;
+    return body['total'] as int;
+  }
+
   /// Receipts of the signed-in user, newest first.
   Future<List<Receipt>> listReceipts() async {
     final response = await _client.send(
@@ -43,5 +55,23 @@ class ReceiptService {
 
     if (response.statusCode != 201) throw ApiException.fromResponse(response);
     return Receipt.fromJson(jsonDecode(utf8.decode(response.bodyBytes)) as Map<String, dynamic>);
+  }
+
+  Future<void> deleteReceipt(int receiptId) async {
+    final response = await _client.send(
+      (client, token) => client.delete(
+        Uri.parse('${ApiConstants.baseUrl}${ApiConstants.receipts}$receiptId/'),
+        headers: {'Authorization': 'Bearer $token'},
+      ),
+    );
+    if (response.statusCode != 204) throw ApiException.fromResponse(response);
+  }
+
+  Future<XFile> downloadReceiptImage(Receipt receipt) async {
+    final response = await _client.send(
+      (client, token) => client.get(Uri.parse(receipt.imageUrl), headers: {'Authorization': 'Bearer $token'}),
+    );
+    if (response.statusCode != 200) throw ApiException.fromResponse(response);
+    return XFile.fromData(response.bodyBytes, name: 'receipt_${receipt.id}.jpg', mimeType: 'image/jpeg');
   }
 }

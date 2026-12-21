@@ -1,0 +1,2 @@
+# OCR uses the system Tesseract binary and Vietnamese/English trained data.
+# Keep this file for scan-only Python dependencies if the worker needs any later.

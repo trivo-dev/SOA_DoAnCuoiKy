@@ -42,6 +42,8 @@ class Expense(models.Model):
     note = models.CharField(max_length=500, blank=True)
     # Firebase Storage object path; the image itself remains owned by Firebase.
     receipt_image_path = models.CharField(max_length=512, blank=True)
+    # External Scan Service identifier; kept locally to link saved expenses to OCR jobs.
+    scan_job_id = models.PositiveBigIntegerField(null=True, blank=True, db_index=True)
     status = models.CharField(max_length=16, choices=Status.choices, default=Status.PENDING, db_index=True)
     pending_action = models.CharField(max_length=12, choices=PendingAction.choices, blank=True, default='')
     rejection_reason = models.CharField(max_length=500, blank=True)
@@ -56,6 +58,13 @@ class Expense(models.Model):
         indexes = [
             models.Index(fields=['user_id', '-spent_at', '-id'], name='expense_user_date_idx'),
             models.Index(fields=['user_id', 'status', '-spent_at'], name='expense_user_status_idx'),
+        ]
+        constraints = [
+            models.UniqueConstraint(
+                fields=['user_id', 'scan_job_id'],
+                condition=Q(scan_job_id__isnull=False),
+                name='expense_user_scan_unique',
+            ),
         ]
 
     def __str__(self):

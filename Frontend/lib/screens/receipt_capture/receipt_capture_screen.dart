@@ -1,16 +1,22 @@
+import 'dart:io';
+
 import 'package:camera/camera.dart';
 import 'package:flutter/material.dart';
 import 'package:image_picker/image_picker.dart';
 
 import '../../core/theme/app_theme.dart';
 import '../../models/receipt.dart';
+import '../../models/scan_job.dart';
 import '../../services/api_exception.dart';
 import '../../services/receipt_service.dart';
+import '../../services/scan_service.dart';
 import '../../widgets/dashed_line.dart';
 import '../../widgets/stamp_tag.dart';
 import '../../widgets/washi_tape.dart';
 import '../profile/profile_screen.dart';
 import '../receipt_preview/receipt_preview_screen.dart';
+import '../expenses/expense_form_screen.dart';
+import 'ocr_receipt_inbox_screen.dart';
 import 'widgets/scan_frame_overlay.dart';
 
 /// Figma node 1:2 – in-app camera to scan a receipt.
@@ -26,6 +32,7 @@ class ReceiptCaptureScreen extends StatefulWidget {
 class _ReceiptCaptureScreenState extends State<ReceiptCaptureScreen> with WidgetsBindingObserver {
   final ImagePicker _picker = ImagePicker();
   late final ReceiptService _receiptService = widget.receiptService ?? ReceiptService();
+  final ScanService _scanService = ScanService();
 
   List<CameraDescription> _cameras = [];
   CameraController? _controller;
@@ -167,8 +174,8 @@ class _ReceiptCaptureScreenState extends State<ReceiptCaptureScreen> with Widget
 
     setState(() => _isTakingPicture = true);
     try {
-      final file = await controller.takePicture();
-      await _openPreview(file);
+      final image = await controller.takePicture();
+      await _openPreview(image);
     } on CameraException {
       _showMessage('Chụp ảnh thất bại, vui lòng thử lại.');
     } finally {
@@ -178,7 +185,7 @@ class _ReceiptCaptureScreenState extends State<ReceiptCaptureScreen> with Widget
 
   Future<void> _pickFromGallery() async {
     try {
-      final file = await _picker.pickImage(source: ImageSource.gallery, imageQuality: 85, maxWidth: 2000);
+      final file = await _picker.pickImage(source: ImageSource.gallery, imageQuality: 80, maxWidth: 1600);
       if (file != null) await _openPreview(file);
     } catch (_) {
       _showMessage('Không mở được thư viện ảnh.');
@@ -186,15 +193,44 @@ class _ReceiptCaptureScreenState extends State<ReceiptCaptureScreen> with Widget
   }
 
   Future<void> _openPreview(XFile image) async {
-    final receipt = await Navigator.of(context).push<Receipt>(
-      MaterialPageRoute(
-        builder: (_) =>
-            ReceiptPreviewScreen(image: image, receiptService: _receiptService, ticketNumber: _receipts.length + 1),
-      ),
-    );
-    if (receipt == null || !mounted) return;
-    setState(() => _receipts = [receipt, ..._receipts]);
-    _showMessage('Đã lưu hóa đơn vào sổ.');
+    try {
+      final result = await Navigator.of(context).push<ReceiptScanCapture>(
+        MaterialPageRoute(
+          builder: (_) => ReceiptPreviewScreen(
+            image: image,
+            receiptService: _receiptService,
+            scanService: _scanService,
+            ticketNumber: _receipts.length + 1,
+          ),
+        ),
+      );
+      if (result == null || !mounted) return;
+      setState(() => _receipts = [result.receipt, ..._receipts]);
+      final scanSucceeded = result.scanJob.isCompleted;
+      if (!scanSucceeded) _showMessage('Đã lưu ảnh, nhưng OCR chưa đọc được. Bạn có thể nhập tay.');
+      final saved = await Navigator.of(context).push<bool>(
+        MaterialPageRoute(
+          builder: (_) =>
+              ExpenseFormScreen(scanJob: result.scanJob, initialImage: result.image, scanService: _scanService),
+        ),
+      );
+      if (!mounted) return;
+      if (saved == true) _showMessage('Đã gửi khoản chi từ hóa đơn đã quét.');
+    } finally {
+      await _deleteTemporaryImage(image);
+    }
+  }
+
+  Future<void> _deleteTemporaryImage(XFile image) async {
+    final temporaryRoot = '${Directory.systemTemp.absolute.path}${Platform.pathSeparator}';
+    final imagePath = File(image.path).absolute.path;
+    if (!imagePath.startsWith(temporaryRoot)) return;
+
+    try {
+      await File(imagePath).delete();
+    } on FileSystemException {
+      // The temporary file may already have been removed by the platform.
+    }
   }
 
   void _showMessage(String message) {
@@ -278,13 +314,20 @@ class _ReceiptCaptureScreenState extends State<ReceiptCaptureScreen> with Widget
             ),
           ),
           _CircleButton(
+            tooltip: 'Hóa đơn OCR',
+            icon: Icons.receipt_long_outlined,
+            onPressed: () async {
+              await Navigator.of(context).push(MaterialPageRoute(builder: (_) => const OcrReceiptInboxScreen()));
+              if (mounted) _loadReceipts();
+            },
+          ),
+          const SizedBox(width: 8),
+          _CircleButton(
             tooltip: 'Tài khoản cá nhân',
             icon: Icons.account_circle_outlined,
             filled: true,
             onPressed: () {
-              Navigator.of(context).push(
-                MaterialPageRoute(builder: (_) => const ProfileScreen()),
-              );
+              Navigator.of(context).push(MaterialPageRoute(builder: (_) => const ProfileScreen()));
             },
           ),
         ],

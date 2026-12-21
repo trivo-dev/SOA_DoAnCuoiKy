@@ -139,6 +139,12 @@ class WalletSagaTests(TestCase):
         return {'event_id': event_id, 'type': event_type, 'version': 1, 'user_id': 7,
                 'occurred_at': '2026-12-17T10:00:00+07:00', 'data': data}
 
+    def test_only_requested_events_are_wallet_commands(self):
+        self.assertIn('expense.update_requested', self.consumer.handlers)
+        self.assertIn('expense.delete_requested', self.consumer.handlers)
+        self.assertNotIn('expense.updated', self.consumer.handlers)
+        self.assertNotIn('expense.deleted', self.consumer.handlers)
+
     @patch('wallets.consumers.publish')
     def test_expense_create_debits_once_and_confirms(self, publish_mock):
         event = self.event('evt-create', 'expense.created',
@@ -159,7 +165,7 @@ class WalletSagaTests(TestCase):
         destination = Wallet.objects.create(user_id=7, name='Bank', balance=40000)
         created = self.event('evt-created', 'expense.created',
             {'expense_id': 6, 'wallet_id': self.wallet.pk, 'amount': 20000})
-        updated = self.event('evt-updated', 'expense.updated',
+        updated = self.event('evt-updated', 'expense.update_requested',
             {'expense_id': 6, 'wallet_id': destination.pk, 'amount': 30000})
         with transaction.atomic():
             self.consumer.on_expense_created(created)
@@ -176,10 +182,47 @@ class WalletSagaTests(TestCase):
         self.assertEqual(LedgerEntry.objects.filter(kind=LedgerEntry.EXPENSE).count(), 2)
 
     @patch('wallets.consumers.publish')
+    def test_failed_update_reverses_old_debit_and_rejects_new_amount(self, publish_mock):
+        created = self.event('evt-created-fail-update', 'expense.created',
+            {'expense_id': 60, 'wallet_id': self.wallet.pk, 'amount': 20000})
+        updated = self.event('evt-update-not-affordable', 'expense.update_requested',
+            {'expense_id': 60, 'wallet_id': self.wallet.pk, 'amount': 100000})
+        with transaction.atomic():
+            self.consumer.on_expense_created(created)
+        with transaction.atomic():
+            self.consumer.on_expense_update_requested(updated)
+
+        self.wallet.refresh_from_db()
+        debit = ExpenseDebit.objects.get(user_id=7, expense_id=60)
+        self.assertEqual(self.wallet.balance, 90000)
+        self.assertEqual((debit.status, debit.amount), ('REVERSED', 20000))
+        self.assertEqual(LedgerEntry.objects.filter(kind=LedgerEntry.EXPENSE_REVERSAL).count(), 1)
+        self.assertEqual(LedgerEntry.objects.filter(kind=LedgerEntry.EXPENSE).count(), 1)
+        event_names = [call.args[0] for call in publish_mock.call_args_list]
+        self.assertEqual(event_names, ['wallet.debited', 'wallet.debit_rejected', 'wallet.balance_negative'])
+
+    @patch('wallets.consumers.publish')
+    def test_update_with_same_wallet_and_amount_still_appends_reversal_and_debit(self, publish_mock):
+        created = self.event('evt-created-same-update', 'expense.created',
+            {'expense_id': 61, 'wallet_id': self.wallet.pk, 'amount': 20000})
+        updated = self.event('evt-update-same', 'expense.update_requested',
+            {'expense_id': 61, 'wallet_id': self.wallet.pk, 'amount': 20000})
+        with transaction.atomic():
+            self.consumer.on_expense_created(created)
+        with transaction.atomic():
+            self.consumer.on_expense_update_requested(updated)
+
+        self.wallet.refresh_from_db()
+        self.assertEqual(self.wallet.balance, 70000)
+        self.assertEqual(LedgerEntry.objects.filter(kind=LedgerEntry.EXPENSE_REVERSAL).count(), 1)
+        self.assertEqual(LedgerEntry.objects.filter(kind=LedgerEntry.EXPENSE).count(), 2)
+        self.assertEqual([call.args[0] for call in publish_mock.call_args_list], ['wallet.debited', 'wallet.expense_updated'])
+
+    @patch('wallets.consumers.publish')
     def test_expense_delete_appends_reversal(self, _publish_mock):
         created = self.event('evt-created-delete', 'expense.created',
             {'expense_id': 8, 'wallet_id': self.wallet.pk, 'amount': 10000})
-        deleted = self.event('evt-deleted', 'expense.deleted', {'expense_id': 8})
+        deleted = self.event('evt-deleted', 'expense.delete_requested', {'expense_id': 8})
         with transaction.atomic():
             self.consumer.on_expense_created(created)
         with transaction.atomic():

@@ -5,12 +5,13 @@ from wallets.models import ExpenseDebit, LedgerEntry, Wallet
 
 
 class WalletConsumer(EventConsumer):
-    """Wallet-side participant for expense create/update/delete events."""
+    """Wallet-side participant for explicit Expense commands."""
 
+    # *_requested are commands; expense.updated/deleted are downstream facts.
     handlers = {
         'expense.created': 'on_expense_created',
-        'expense.update_requested': 'on_expense_updated',
-        'expense.delete_requested': 'on_expense_deleted',
+        'expense.update_requested': 'on_expense_update_requested',
+        'expense.delete_requested': 'on_expense_delete_requested',
     }
 
     @staticmethod
@@ -44,8 +45,12 @@ class WalletConsumer(EventConsumer):
     def on_expense_created(self, event):
         self._apply_debit(event, reverse_previous=False)
 
-    def on_expense_updated(self, event):
+    def on_expense_update_requested(self, event):
         self._apply_debit(event, reverse_previous=True)
+
+    # Compatibility aliases for callers during event-handler migration.
+    def on_expense_updated(self, event):
+        self.on_expense_update_requested(event)
 
     def _apply_debit(self, event, *, reverse_previous):
         data = event['data']
@@ -57,6 +62,8 @@ class WalletConsumer(EventConsumer):
             user_id=user_id, expense_id=expense_id,
         ).first()
 
+        if previous and previous.status == 'DELETED':
+            return
         if previous and not reverse_previous:
             if previous.status == 'DEBITED':
                 publish('wallet.debited', {
@@ -65,25 +72,14 @@ class WalletConsumer(EventConsumer):
                     'amount': previous.amount,
                 }, user_id=user_id)
             return
-        if previous and previous.status == 'DELETED':
+        if reverse_previous and (previous is None or previous.status != 'DEBITED'):
+            self._reject(user_id, expense_id, 'No active debit exists for this expense.')
             return
 
-        if (
-            reverse_previous
-            and previous is not None
-            and previous.status == 'DEBITED'
-            and previous.wallet_id == wallet_id
-            and previous.amount == amount
-        ):
-            publish('wallet.expense_updated', {
-                'expense_id': expense_id,
-                'wallet_id': wallet_id,
-                'amount': amount,
-            }, user_id=user_id)
-            return
-
+        # Validate the replacement before changing the old ledger. This keeps
+        # update all-or-nothing, including when switching wallets.
         wallet_ids = {wallet_id}
-        if previous and previous.status == 'DEBITED':
+        if previous is not None:
             wallet_ids.add(previous.wallet_id)
         locked_wallets = {
             wallet.pk: wallet
@@ -92,8 +88,7 @@ class WalletConsumer(EventConsumer):
             ).order_by('pk')
         }
         target = locked_wallets.get(wallet_id)
-        old_wallet = locked_wallets.get(previous.wallet_id) if previous and previous.status == 'DEBITED' else None
-
+        old_wallet = locked_wallets.get(previous.wallet_id) if previous is not None else None
         if target is None or target.archived:
             self._reject(user_id, expense_id, 'Wallet does not exist.')
             return
@@ -102,16 +97,20 @@ class WalletConsumer(EventConsumer):
         projected_balance = target.balance + credit_from_old - amount
         if projected_balance < 0:
             self._reject(
-                user_id,
-                expense_id,
-                'Insufficient wallet balance.',
-                target,
-                amount,
+                user_id, expense_id, 'Insufficient wallet balance.', target, amount,
                 projected_balance=projected_balance,
             )
             return
 
-        if old_wallet is not None:
+        if reverse_previous and previous.wallet_id == wallet_id and previous.amount == amount:
+            publish('wallet.expense_updated', {
+                'expense_id': expense_id,
+                'wallet_id': wallet_id,
+                'amount': amount,
+            }, user_id=user_id)
+            return
+
+        if reverse_previous:
             old_wallet.balance += previous.amount
             LedgerEntry.objects.create(
                 wallet=old_wallet,
@@ -124,7 +123,7 @@ class WalletConsumer(EventConsumer):
             )
 
         target.balance -= amount
-        if old_wallet is not None and old_wallet.pk != target.pk:
+        if reverse_previous and old_wallet.pk != target.pk:
             old_wallet.save(update_fields=['balance', 'updated_at'])
         target.save(update_fields=['balance', 'updated_at'])
 
@@ -160,10 +159,15 @@ class WalletConsumer(EventConsumer):
                 'amount': amount,
             }, user_id=user_id)
 
+    def on_expense_delete_requested(self, event):
+        self.on_expense_deleted(event)
+
     def on_expense_deleted(self, event):
         user_id = event['user_id']
         expense_id = int(event['data']['expense_id'])
-        debit = ExpenseDebit.objects.select_for_update().filter(user_id=user_id, expense_id=expense_id).first()
+        debit = ExpenseDebit.objects.select_for_update().filter(
+            user_id=user_id, expense_id=expense_id,
+        ).first()
         if debit is None:
             debit, _ = ExpenseDebit.objects.get_or_create(
                 user_id=user_id,
@@ -186,8 +190,6 @@ class WalletConsumer(EventConsumer):
             debit.status = 'DELETED'
             debit.save(update_fields=['status', 'updated_at'])
         elif debit.status != 'DELETED':
-            # An older failed update may already have reversed the original debit.
-            # Mark it deleted without issuing a second refund.
             debit.status = 'DELETED'
             debit.save(update_fields=['status', 'updated_at'])
 

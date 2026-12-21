@@ -15,6 +15,7 @@ import '../expenses/expense_form_screen.dart';
 import '../expenses/expense_list_screen.dart';
 import '../receipt_capture/receipt_capture_screen.dart';
 import '../profile/profile_screen.dart';
+import '../statistics/statistics_screen.dart';
 
 class HomeScreen extends StatefulWidget {
   const HomeScreen({super.key});
@@ -160,6 +161,10 @@ class _HomeScreenState extends State<HomeScreen> {
       setState(() => _selectedIndex = 0);
       return;
     }
+    if (index == 3) {
+      setState(() => _selectedIndex = 3);
+      return;
+    }
     ScaffoldMessenger.of(context).showSnackBar(
       SnackBar(
         content: Text(
@@ -176,28 +181,30 @@ class _HomeScreenState extends State<HomeScreen> {
       body: SafeArea(
         child: Column(
           children: [
-            _buildHeader(),
+            if (_selectedIndex != 3) _buildHeader(),
 
             Expanded(
-              child: SingleChildScrollView(
-                padding: const EdgeInsets.fromLTRB(
-                  16, 14, 16, 24,
-                ),
-                child: Column(
-                  crossAxisAlignment: CrossAxisAlignment.stretch,
-                  children: [
-                    _buildSummaryCard(),
-                    const SizedBox(height: 18),
-                    _buildSuggestionCard(),
-                    const SizedBox(height: 20),
-                    _buildRecentHeader(),
-                    const SizedBox(height: 10),
-                    _buildRecentTransactions(),
-                    const SizedBox(height: 17),
-                    _buildManualButton(),
-                  ],
-                ),
-              ),
+              child: _selectedIndex == 3
+                  ? const StatisticsScreen()
+                  : SingleChildScrollView(
+                      padding: const EdgeInsets.fromLTRB(
+                        16, 14, 16, 24,
+                      ),
+                      child: Column(
+                        crossAxisAlignment: CrossAxisAlignment.stretch,
+                        children: [
+                          _buildSummaryCard(),
+                          const SizedBox(height: 18),
+                          _buildSuggestionCard(),
+                          const SizedBox(height: 20),
+                          _buildRecentHeader(),
+                          const SizedBox(height: 10),
+                          _buildRecentTransactions(),
+                          const SizedBox(height: 17),
+                          _buildManualButton(),
+                        ],
+                      ),
+                    ),
             ),
           ],
         ),

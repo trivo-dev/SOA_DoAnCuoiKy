@@ -17,7 +17,7 @@ COPY services ./services
 RUN chmod +x /usr/local/bin/serve \
     && useradd --create-home app \
     && mkdir -p services/receipt_service/media \
-    && chown app services/receipt_service/media
+    && chown app services/receipt_service/media services/registry_service
 USER app
 
 CMD ["serve"]
