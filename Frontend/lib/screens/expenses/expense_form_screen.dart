@@ -299,6 +299,8 @@ class _ExpenseFormScreenState extends State<ExpenseFormScreen> {
                         ),
                       ),
                     ),
+                    textAlign: TextAlign.start,
+                    textAlignVertical: TextAlignVertical.top,
                   ),
                   const SizedBox(height: 8),
                   _buildImageCard(),

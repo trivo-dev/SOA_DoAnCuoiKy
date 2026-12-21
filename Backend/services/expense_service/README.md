@@ -24,14 +24,14 @@ All events use the shared RabbitMQ envelope and transactional outbox. Events cor
 | `expense.created` | Expense → Wallet | Create/debit command; `expense_id`, `wallet_id`, `amount` |
 | `wallet.debited` | Wallet → Expense | Successful create reply; `expense_id`, `wallet_id`, `amount` |
 | `wallet.debit_rejected` | Wallet → Expense | Failed create/update command; `expense_id`, nullable `wallet_id`, `reason` |
-| `expense.update_requested` | Expense → Wallet | Update command; new full Expense snapshot including `wallet_id` and `amount` |
+| `expense.update_requested` | Expense → Wallet | Update command; `expense_id`, new `wallet_id` and `amount` |
 | `wallet.expense_updated` | Wallet → Expense | Successful update reply; `expense_id`, `wallet_id`, `amount` |
 | `expense.delete_requested` | Expense → Wallet | Delete/reversal command; `expense_id` |
 | `wallet.refunded` | Wallet → Expense | Successful reversal reply; `expense_id`, `wallet_id`, `amount` |
 | `expense.confirmed` / `expense.rejected` | Expense → downstream | Create outcome facts after Wallet reply |
 | `expense.updated` / `expense.deleted` | Expense → downstream | Update/delete facts after Wallet confirms the operation |
 
-The new `*_requested` commands keep Wallet instructions distinct from downstream facts. The updated contract document uses `expense.updated` and `expense.deleted` as Wallet commands, which would let Report observe a command before Wallet finishes. Expense therefore uses separate command names; the Wallet owner must implement these names and the two success replies before this revised contract is integrated.
+The `*_requested` commands keep Wallet instructions distinct from downstream facts. Wallet must consume `expense.update_requested` and `expense.delete_requested`, then emit `wallet.expense_updated` and `wallet.refunded` after successful processing. Expense already handles these replies; until Wallet implements them, update and delete operations remain pending. After the Saga succeeds, Expense publishes `expense.updated` and `expense.deleted` as downstream facts.
 
 Wallet must process an update atomically: reverse the old ledger and apply the new debit in one transaction. If the new debit fails, Wallet must roll back the reversal and emit `wallet.debit_rejected`, leaving the original ledger intact. When `wallet_id` and `amount` are unchanged, Wallet should acknowledge the update without touching the ledger. A `wallet.balance_negative` notification may be emitted alongside a rejection, but Expense does not use it to resolve the saga.
 
@@ -46,4 +46,4 @@ docker compose up -d --build
 docker compose ps
 ```
 
-The `wallet-service` is not currently included in this repository's Compose stack. Expense UI wallet selection and end-to-end Saga require the Wallet owner to add that service and implement the event acknowledgements described above.
+The Compose stack includes `wallet-service`, `wallet-consumer`, and `wallet-relay`. End-to-end Expense Saga requires these Wallet services to consume the commands and publish the acknowledgements described above.

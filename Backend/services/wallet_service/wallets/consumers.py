@@ -1,0 +1,198 @@
+from decimal import Decimal, InvalidOperation
+
+from soa_common.messaging import EventConsumer, publish
+from wallets.models import ExpenseDebit, LedgerEntry, Wallet
+
+
+class WalletConsumer(EventConsumer):
+    """Wallet-side participant for expense create/update/delete events."""
+
+    handlers = {
+        'expense.created': 'on_expense_created',
+        'expense.update_requested': 'on_expense_updated',
+        'expense.delete_requested': 'on_expense_deleted',
+    }
+
+    @staticmethod
+    def _amount(value):
+        try:
+            amount = Decimal(str(value))
+        except (InvalidOperation, TypeError, ValueError) as error:
+            raise ValueError('Expense amount must be a number.') from error
+        if amount <= 0 or amount != amount.to_integral_value():
+            raise ValueError('Expense amount must be a positive whole VND amount.')
+        return int(amount)
+
+    @staticmethod
+    def _reject(user_id, expense_id, reason, wallet=None, attempted_amount=None, projected_balance=None):
+        publish('wallet.debit_rejected', {
+            'expense_id': expense_id,
+            'wallet_id': wallet.pk if wallet else None,
+            'reason': reason,
+        }, user_id=user_id)
+        if wallet is not None and attempted_amount is not None:
+            projected = projected_balance if projected_balance is not None else wallet.balance - attempted_amount
+            if projected < 0:
+                publish('wallet.balance_negative', {
+                    'expense_id': expense_id,
+                    'wallet_id': wallet.pk,
+                    'balance': wallet.balance,
+                    'attempted_amount': attempted_amount,
+                    'projected_balance': projected,
+                }, user_id=user_id)
+
+    def on_expense_created(self, event):
+        self._apply_debit(event, reverse_previous=False)
+
+    def on_expense_updated(self, event):
+        self._apply_debit(event, reverse_previous=True)
+
+    def _apply_debit(self, event, *, reverse_previous):
+        data = event['data']
+        user_id = event['user_id']
+        expense_id = int(data['expense_id'])
+        wallet_id = int(data.get('wallet_id', data.get('new_wallet_id')))
+        amount = self._amount(data.get('amount', data.get('new_amount')))
+        previous = ExpenseDebit.objects.select_for_update().filter(
+            user_id=user_id, expense_id=expense_id,
+        ).first()
+
+        if previous and not reverse_previous:
+            if previous.status == 'DEBITED':
+                publish('wallet.debited', {
+                    'expense_id': expense_id,
+                    'wallet_id': previous.wallet_id,
+                    'amount': previous.amount,
+                }, user_id=user_id)
+            return
+        if previous and previous.status == 'DELETED':
+            return
+
+        if (
+            reverse_previous
+            and previous is not None
+            and previous.status == 'DEBITED'
+            and previous.wallet_id == wallet_id
+            and previous.amount == amount
+        ):
+            publish('wallet.expense_updated', {
+                'expense_id': expense_id,
+                'wallet_id': wallet_id,
+                'amount': amount,
+            }, user_id=user_id)
+            return
+
+        wallet_ids = {wallet_id}
+        if previous and previous.status == 'DEBITED':
+            wallet_ids.add(previous.wallet_id)
+        locked_wallets = {
+            wallet.pk: wallet
+            for wallet in Wallet.objects.select_for_update().filter(
+                user_id=user_id, pk__in=sorted(wallet_ids),
+            ).order_by('pk')
+        }
+        target = locked_wallets.get(wallet_id)
+        old_wallet = locked_wallets.get(previous.wallet_id) if previous and previous.status == 'DEBITED' else None
+
+        if target is None or target.archived:
+            self._reject(user_id, expense_id, 'Wallet does not exist.')
+            return
+
+        credit_from_old = previous.amount if old_wallet is not None and old_wallet.pk == target.pk else 0
+        projected_balance = target.balance + credit_from_old - amount
+        if projected_balance < 0:
+            self._reject(
+                user_id,
+                expense_id,
+                'Insufficient wallet balance.',
+                target,
+                amount,
+                projected_balance=projected_balance,
+            )
+            return
+
+        if old_wallet is not None:
+            old_wallet.balance += previous.amount
+            LedgerEntry.objects.create(
+                wallet=old_wallet,
+                user_id=user_id,
+                kind=LedgerEntry.EXPENSE_REVERSAL,
+                amount=previous.amount,
+                balance_after=old_wallet.balance,
+                description=f'Reverse expense #{expense_id} before update',
+                source_key=f'expense:{user_id}:{expense_id}:{event["event_id"]}:reverse',
+            )
+
+        target.balance -= amount
+        if old_wallet is not None and old_wallet.pk != target.pk:
+            old_wallet.save(update_fields=['balance', 'updated_at'])
+        target.save(update_fields=['balance', 'updated_at'])
+
+        if previous is None:
+            previous = ExpenseDebit.objects.create(
+                user_id=user_id, expense_id=expense_id, wallet=target, amount=amount,
+            )
+        else:
+            previous.wallet = target
+            previous.amount = amount
+            previous.status = 'DEBITED'
+            previous.save(update_fields=['wallet', 'amount', 'status', 'updated_at'])
+
+        LedgerEntry.objects.create(
+            wallet=target,
+            user_id=user_id,
+            kind=LedgerEntry.EXPENSE,
+            amount=-amount,
+            balance_after=target.balance,
+            description=f'Expense #{expense_id}',
+            source_key=f'expense:{user_id}:{expense_id}:{event["event_id"]}:debit',
+        )
+        if reverse_previous:
+            publish('wallet.expense_updated', {
+                'expense_id': expense_id,
+                'wallet_id': target.pk,
+                'amount': amount,
+            }, user_id=user_id)
+        else:
+            publish('wallet.debited', {
+                'expense_id': expense_id,
+                'wallet_id': target.pk,
+                'amount': amount,
+            }, user_id=user_id)
+
+    def on_expense_deleted(self, event):
+        user_id = event['user_id']
+        expense_id = int(event['data']['expense_id'])
+        debit = ExpenseDebit.objects.select_for_update().filter(user_id=user_id, expense_id=expense_id).first()
+        if debit is None:
+            debit, _ = ExpenseDebit.objects.get_or_create(
+                user_id=user_id,
+                expense_id=expense_id,
+                defaults={'wallet': None, 'amount': 0, 'status': 'DELETED'},
+            )
+        elif debit.status == 'DEBITED':
+            wallet = Wallet.objects.select_for_update().get(pk=debit.wallet_id, user_id=user_id)
+            wallet.balance += debit.amount
+            wallet.save(update_fields=['balance', 'updated_at'])
+            LedgerEntry.objects.create(
+                wallet=wallet,
+                user_id=user_id,
+                kind=LedgerEntry.EXPENSE_REVERSAL,
+                amount=debit.amount,
+                balance_after=wallet.balance,
+                description=f'Reverse deleted expense #{expense_id}',
+                source_key=f'expense:{user_id}:{expense_id}:{event["event_id"]}:delete',
+            )
+            debit.status = 'DELETED'
+            debit.save(update_fields=['status', 'updated_at'])
+        elif debit.status != 'DELETED':
+            # An older failed update may already have reversed the original debit.
+            # Mark it deleted without issuing a second refund.
+            debit.status = 'DELETED'
+            debit.save(update_fields=['status', 'updated_at'])
+
+        publish('wallet.refunded', {
+            'expense_id': expense_id,
+            'wallet_id': debit.wallet_id,
+            'amount': debit.amount,
+        }, user_id=user_id)

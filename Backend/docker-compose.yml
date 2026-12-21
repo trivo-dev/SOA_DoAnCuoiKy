@@ -143,6 +143,19 @@ services:
       postgres: {condition: service_healthy}
       registry-service: {condition: service_healthy}
 
+  wallet-service:
+    <<: *web
+    working_dir: /app/services/wallet_service
+    environment:
+      <<: *backend-env
+      PORT: 8005
+      WALLET_SERVICE_PORT: 8005
+      SERVICE_HOST: wallet-service
+      DATABASE_URL: postgres://expensesnap:${POSTGRES_PASSWORD:-expensesnap}@postgres:5432/wallet
+    depends_on:
+      postgres: {condition: service_healthy}
+      registry-service: {condition: service_healthy}
+
   expense-relay:
     <<: *worker
     working_dir: /app/services/expense_service
@@ -163,6 +176,28 @@ services:
       DATABASE_URL: postgres://expensesnap:${POSTGRES_PASSWORD:-expensesnap}@postgres:5432/expense
     depends_on:
       expense-service: {condition: service_healthy}
+      rabbitmq: {condition: service_healthy}
+
+  wallet-consumer:
+    <<: *worker
+    working_dir: /app/services/wallet_service
+    command: python manage.py consume_events
+    environment:
+      <<: *backend-env
+      DATABASE_URL: postgres://expensesnap:${POSTGRES_PASSWORD:-expensesnap}@postgres:5432/wallet
+    depends_on:
+      wallet-service: {condition: service_healthy}
+      rabbitmq: {condition: service_healthy}
+
+  wallet-relay:
+    <<: *worker
+    working_dir: /app/services/wallet_service
+    command: python manage.py relay_outbox
+    environment:
+      <<: *backend-env
+      DATABASE_URL: postgres://expensesnap:${POSTGRES_PASSWORD:-expensesnap}@postgres:5432/wallet
+    depends_on:
+      wallet-service: {condition: service_healthy}
       rabbitmq: {condition: service_healthy}
 
   notification-service:

@@ -8,6 +8,7 @@ import 'security_screen.dart';
 import '../login/login_screen.dart';
 import '../receipt_capture/receipt_capture_screen.dart';
 import '../reminder_settings/reminder_settings_screen.dart';
+import '../wallet/wallet_screen.dart';
 
 class ProfileScreen extends StatefulWidget {
   const ProfileScreen({super.key});
@@ -42,6 +43,10 @@ class _ProfileScreenState extends State<ProfileScreen> {
 
   void _openReminderSettings() {
     Navigator.of(context).push(MaterialPageRoute<void>(builder: (_) => const ReminderSettingsScreen()));
+  }
+
+  void _openWallets() {
+    Navigator.of(context).push(MaterialPageRoute<void>(builder: (_) => const WalletScreen()));
   }
 
   void _comingSoon() {
@@ -347,6 +352,7 @@ class _ProfileScreenState extends State<ProfileScreen> {
             ),
           ),
           _settingItem(Icons.person_outline, 'Chỉnh sửa thông tin', onTap: _editPersonalInfo),
+          _settingItem(Icons.account_balance_wallet_outlined, 'Ví của tôi', onTap: _openWallets),
           _settingItem(Icons.notifications_none, 'Nhắc nhở ghi chép', onTap: _openReminderSettings),
           _settingItem(
             Icons.cloud_download_outlined,
