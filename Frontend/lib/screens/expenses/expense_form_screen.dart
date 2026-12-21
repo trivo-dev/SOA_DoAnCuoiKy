@@ -522,35 +522,3 @@ class _ThousandsSeparatorInputFormatter extends TextInputFormatter {
   }
 }
 
-class _ThousandsSeparatorInputFormatter extends TextInputFormatter {
-  static final _nonDigits = RegExp(r'\D');
-  static final _thousandsPattern = RegExp(r'(\d)(?=(\d{3})+(?!\d))');
-
-  @override
-  TextEditingValue formatEditUpdate(TextEditingValue oldValue, TextEditingValue newValue) {
-    final digits = newValue.text.replaceAll(_nonDigits, '');
-    if (digits.isEmpty) return const TextEditingValue(text: '');
-
-    final formatted = digits.replaceAllMapped(
-      _thousandsPattern,
-      (match) => '${match[1]}.',
-    );
-    final cursorOffset = newValue.selection.extentOffset
-        .clamp(0, newValue.text.length)
-        .toInt();
-    final digitsBeforeCursor =
-        newValue.text.substring(0, cursorOffset).replaceAll(_nonDigits, '').length;
-
-    var formattedCursor = 0;
-    var countedDigits = 0;
-    while (formattedCursor < formatted.length && countedDigits < digitsBeforeCursor) {
-      if (!_nonDigits.hasMatch(formatted[formattedCursor])) countedDigits++;
-      formattedCursor++;
-    }
-
-    return TextEditingValue(
-      text: formatted,
-      selection: TextSelection.collapsed(offset: formattedCursor),
-    );
-  }
-}

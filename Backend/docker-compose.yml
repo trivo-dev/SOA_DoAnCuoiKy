@@ -130,7 +130,6 @@ services:
       postgres: {condition: service_healthy}
       registry-service: {condition: service_healthy}
 
-<<<<<<< Updated upstream
   scan-service:
     <<: *web
     build:
@@ -162,7 +161,10 @@ services:
       EXPENSE_SERVICE_PORT: 8003
       SERVICE_HOST: expense-service
       DATABASE_URL: postgres://expensesnap:${POSTGRES_PASSWORD:-expensesnap}@postgres:5432/expense
-=======
+    depends_on:
+      postgres: {condition: service_healthy}
+      registry-service: {condition: service_healthy}
+
   report-service:
     <<: *web
     working_dir: /app/services/report_service
@@ -172,12 +174,10 @@ services:
       REPORT_SERVICE_PORT: 8004
       SERVICE_HOST: report-service
       DATABASE_URL: postgres://expensesnap:${POSTGRES_PASSWORD:-expensesnap}@postgres:5432/report
->>>>>>> Stashed changes
     depends_on:
       postgres: {condition: service_healthy}
       registry-service: {condition: service_healthy}
 
-<<<<<<< Updated upstream
   wallet-service:
     <<: *web
     working_dir: /app/services/wallet_service
@@ -267,7 +267,8 @@ services:
       DATABASE_URL: postgres://expensesnap:${POSTGRES_PASSWORD:-expensesnap}@postgres:5432/wallet
     depends_on:
       wallet-service: {condition: service_healthy}
-=======
+      rabbitmq: {condition: service_healthy}
+
   report-consumer:
     <<: *worker
     working_dir: /app/services/report_service
@@ -288,7 +289,6 @@ services:
       DATABASE_URL: postgres://expensesnap:${POSTGRES_PASSWORD:-expensesnap}@postgres:5432/report
     depends_on:
       report-service: {condition: service_healthy}
->>>>>>> Stashed changes
       rabbitmq: {condition: service_healthy}
 
   notification-service:

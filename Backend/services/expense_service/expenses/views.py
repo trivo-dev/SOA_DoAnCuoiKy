@@ -47,6 +47,9 @@ class ExpenseViewSet(viewsets.ModelViewSet):
             except ValueError as error:
                 raise ValidationError({'category': 'Danh mục không hợp lệ.'}) from error
 
+        if params.get('has_receipt') == 'true':
+            queryset = queryset.exclude(receipt_image_path='')
+
         for key, lookup in [('from', 'spent_at__gte'), ('to', 'spent_at__lte')]:
             raw_date = params.get(key)
             if raw_date:
