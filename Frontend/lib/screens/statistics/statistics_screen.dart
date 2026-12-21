@@ -4,10 +4,10 @@ import 'package:fl_chart/fl_chart.dart';
 import 'package:flutter/material.dart';
 
 import '../../core/theme/app_theme.dart';
+import '../../models/expense.dart';
 import '../../models/report_summary.dart';
-import '../../models/receipt.dart';
 import '../../services/api_exception.dart';
-import '../../services/receipt_service.dart';
+import '../../services/expense_service.dart';
 import '../../services/report_service.dart';
 
 class StatisticsScreen extends StatefulWidget {
@@ -31,11 +31,12 @@ class _StatisticsScreenState extends State<StatisticsScreen> {
   ];
 
   final _service = ReportService();
+  final _expenseService = ExpenseService();
+  final Map<String, Future<String>> _imageUrlCache = {};
   String _period = 'month';
   DateTime _selectedDate = DateTime.now();
   ReportSummary? _summary;
-  List<Receipt> _receipts = [];
-  int _receiptCount = 0;
+  List<ExpenseEntry> _expenseReceipts = [];
   bool _loading = true;
   String? _error;
 
@@ -52,14 +53,12 @@ class _StatisticsScreenState extends State<StatisticsScreen> {
     });
     try {
       final summaryFuture = _service.getSummary(period: _period, date: _selectedDate);
-      final receiptsFuture = ReceiptService().getReceiptCount().catchError((_) => 0);
-      final listFuture = ReceiptService().listReceipts().catchError((_) => <Receipt>[]);
-      final results = await Future.wait([summaryFuture, receiptsFuture, listFuture]);
+      final receiptsFuture = _loadExpenseReceipts().catchError((_) => <ExpenseEntry>[]);
+      final results = await Future.wait([summaryFuture, receiptsFuture]);
       if (!mounted) return;
       setState(() {
         _summary = results[0] as ReportSummary;
-        _receiptCount = results[1] as int;
-        _receipts = results[2] as List<Receipt>;
+        _expenseReceipts = results[1] as List<ExpenseEntry>;
         _loading = false;
       });
     } on ApiException catch (error) {
@@ -77,6 +76,18 @@ class _StatisticsScreenState extends State<StatisticsScreen> {
         });
       }
     }
+  }
+
+  Future<List<ExpenseEntry>> _loadExpenseReceipts() async {
+    final receipts = <ExpenseEntry>[];
+    var pageNumber = 1;
+    while (true) {
+      final page = await _expenseService.listExpenses(page: pageNumber, status: 'completed', hasReceipt: true);
+      receipts.addAll(page.items.where((expense) => expense.receiptImagePath.isNotEmpty));
+      if (!page.hasNext) break;
+      pageNumber++;
+    }
+    return receipts;
   }
 
   void _selectPeriod(String value) {
@@ -293,7 +304,7 @@ class _StatisticsScreenState extends State<StatisticsScreen> {
                 padding: const EdgeInsets.symmetric(horizontal: 9, vertical: 6),
                 decoration: BoxDecoration(color: const Color(0xFFF4EAE4), borderRadius: BorderRadius.circular(5)),
                 child: Text(
-                  '$_receiptCount hóa đơn đã ghi nhận',
+                  '${_expenseReceipts.length} hóa đơn đã ghi nhận',
                   style: const TextStyle(fontFamily: AppFonts.mono, fontSize: 10, fontWeight: FontWeight.bold),
                 ),
               ),
@@ -491,8 +502,17 @@ class _StatisticsScreenState extends State<StatisticsScreen> {
     final bars = _chartData(summary);
     final peak = bars.isEmpty ? null : bars.reduce((a, b) => a.amount >= b.amount ? a : b);
     final maxValue = bars.fold<double>(0, (value, item) => math.max(value, item.amount));
-    final interval = maxValue <= 0 ? 1.0 : maxValue / 2;
-    return _card(
+    final peakIndex = peak == null ? -1 : bars.indexOf(peak);
+    final periodDays = summary.endDate.difference(summary.startDate).inDays + 1;
+    final averagePerDay = periodDays <= 0 ? 0.0 : summary.total / periodDays;
+    return Container(
+      padding: const EdgeInsets.all(16),
+      decoration: BoxDecoration(
+        color: Colors.white,
+        borderRadius: BorderRadius.circular(14),
+        border: Border.all(color: const Color(0xFFF0E2DC)),
+        boxShadow: const [BoxShadow(color: Color(0x12000000), blurRadius: 12, offset: Offset(0, 4))],
+      ),
       child: Column(
         crossAxisAlignment: CrossAxisAlignment.start,
         children: [
@@ -501,88 +521,86 @@ class _StatisticsScreenState extends State<StatisticsScreen> {
               const Icon(Icons.bar_chart, color: AppColors.primary, size: 23),
               const SizedBox(width: 8),
               const Expanded(
-                child: Text('Nhịp chi tiêu', style: TextStyle(fontSize: 17, fontWeight: FontWeight.w700)),
+                child: Text(
+                  'Nhịp chi tiêu ngày',
+                  maxLines: 2,
+                  style: TextStyle(fontSize: 17, height: 1.2, fontWeight: FontWeight.w700),
+                ),
               ),
               if (peak != null)
                 Container(
-                  padding: const EdgeInsets.symmetric(horizontal: 8, vertical: 6),
+                  constraints: const BoxConstraints(maxWidth: 164),
+                  padding: const EdgeInsets.symmetric(horizontal: 8, vertical: 8),
                   decoration: BoxDecoration(
                     color: const Color(0xFFFFF0EB),
-                    border: Border.all(color: const Color(0xFFE9A497)),
-                    borderRadius: BorderRadius.circular(5),
+                    border: Border.all(color: const Color(0xFFEBA49B)),
+                    borderRadius: BorderRadius.circular(6),
                   ),
-                  child: Text(
-                    'Đỉnh: ${peak.label} (${_compactMoney(peak.amount)} ₫)',
-                    style: const TextStyle(fontFamily: AppFonts.mono, fontSize: 9, color: AppColors.ink),
+                  child: Text.rich(
+                    TextSpan(
+                      children: [
+                        WidgetSpan(
+                          alignment: PlaceholderAlignment.middle,
+                          child: Icon(Icons.push_pin_outlined, size: 12, color: AppColors.primary),
+                        ),
+                        TextSpan(text: ' Đỉnh: ${peak.dateLabel} (${_compactMoney(peak.amount)} đ)'),
+                      ],
+                    ),
+                    maxLines: 2,
+                    overflow: TextOverflow.ellipsis,
+                    style: const TextStyle(
+                      fontFamily: AppFonts.mono,
+                      fontSize: 10,
+                      height: 1.25,
+                      color: AppColors.primary,
+                      fontWeight: FontWeight.w700,
+                    ),
                   ),
                 ),
             ],
           ),
-          const SizedBox(height: 12),
-          Text(_chartCaption(), style: const TextStyle(fontSize: 12, color: AppColors.textSecondary)),
-          const SizedBox(height: 18),
+          const SizedBox(height: 14),
+          Text(_chartCaption(), style: const TextStyle(fontSize: 14, height: 1.45, color: AppColors.textSecondary)),
+          const SizedBox(height: 14),
           if (bars.isEmpty || maxValue == 0)
             const _EmptyChart(message: 'Chưa có dữ liệu theo ngày.')
           else
             SizedBox(
-              height: 180,
-              child: BarChart(
-                BarChartData(
-                  maxY: maxValue * 1.18,
-                  barGroups: [
-                    for (var i = 0; i < bars.length; i++)
-                      BarChartGroupData(
-                        x: i,
-                        barRods: [
-                          BarChartRodData(
-                            toY: bars[i].amount,
-                            color: bars[i] == peak ? AppColors.ink : const Color(0xFFE9E0D8),
-                            width: _period == 'month' ? 9 : 18,
-                            borderRadius: BorderRadius.circular(2),
-                          ),
-                        ],
-                      ),
-                  ],
-                  gridData: FlGridData(
-                    show: true,
-                    horizontalInterval: interval,
-                    getDrawingHorizontalLine: (_) => const FlLine(color: Color(0xFFEFE6E0), dashArray: [3, 3]),
-                  ),
-                  borderData: FlBorderData(show: false),
-                  titlesData: FlTitlesData(
-                    topTitles: const AxisTitles(sideTitles: SideTitles(showTitles: false)),
-                    rightTitles: const AxisTitles(sideTitles: SideTitles(showTitles: false)),
-                    leftTitles: AxisTitles(
-                      sideTitles: SideTitles(
-                        showTitles: true,
-                        reservedSize: 43,
-                        getTitlesWidget: (value, meta) => Text(
-                          _compactMoney(value),
-                          style: const TextStyle(fontSize: 8, color: AppColors.textSecondary),
-                        ),
-                      ),
-                    ),
-                    bottomTitles: AxisTitles(
-                      sideTitles: SideTitles(
-                        showTitles: true,
-                        interval: _chartLabelInterval(bars.length),
-                        getTitlesWidget: (value, meta) {
-                          final index = value.toInt();
-                          if (index < 0 || index >= bars.length) return const SizedBox.shrink();
-                          return Padding(
-                            padding: const EdgeInsets.only(top: 5),
-                            child: Text(
-                              bars[index].label,
-                              style: const TextStyle(fontFamily: AppFonts.mono, fontSize: 8),
-                            ),
-                          );
-                        },
-                      ),
-                    ),
-                  ),
+              height: 196,
+              width: double.infinity,
+              child: CustomPaint(
+                painter: _DailySpendingChartPainter(
+                  bars: bars,
+                  maxY: _chartMaximum(maxValue),
+                  peakIndex: peakIndex,
+                  period: _period,
                 ),
               ),
             ),
+          const SizedBox(height: 10),
+          Container(
+            width: double.infinity,
+            padding: const EdgeInsets.symmetric(horizontal: 10, vertical: 12),
+            decoration: BoxDecoration(
+              color: const Color(0xFFF7EEE8),
+              border: Border.all(color: const Color(0xFFEEDDD4)),
+              borderRadius: BorderRadius.circular(6),
+            ),
+            child: Row(
+              children: [
+                const Expanded(
+                  child: Text(
+                    'Chi tiêu trung bình ngày:',
+                    style: TextStyle(fontFamily: AppFonts.mono, fontSize: 10, color: AppColors.textSecondary),
+                  ),
+                ),
+                Text(
+                  '${_money(averagePerDay).replaceAll('₫', 'đ')}/ngày',
+                  style: const TextStyle(fontFamily: AppFonts.mono, fontSize: 11, fontWeight: FontWeight.w700),
+                ),
+              ],
+            ),
+          ),
         ],
       ),
     );
@@ -600,24 +618,24 @@ class _StatisticsScreenState extends State<StatisticsScreen> {
               child: Text('Chứng từ tiêu biểu', style: TextStyle(fontSize: 17, fontWeight: FontWeight.w700)),
             ),
             TextButton(
-              onPressed: _receipts.isEmpty ? null : _showAllReceipts,
+              onPressed: _expenseReceipts.isEmpty ? null : _showAllExpenseReceipts,
               child: Text(
-                'Xem tất cả $_receiptCount hóa đơn',
+                'Xem tất cả ${_expenseReceipts.length} chứng từ',
                 style: const TextStyle(fontSize: 11, decoration: TextDecoration.underline),
               ),
             ),
           ],
         ),
         const SizedBox(height: 8),
-        if (_receipts.isEmpty)
-          const _EmptyChart(message: 'Chưa có hóa đơn được lưu.')
+        if (_expenseReceipts.isEmpty)
+          const _EmptyChart(message: 'Chưa có khoản chi đã ghi nhận kèm ảnh.')
         else
-          _receiptTile(_receipts.first),
+          _expenseReceiptTile(_expenseReceipts.first),
       ],
     ),
   );
 
-  Widget _receiptTile(Receipt receipt) => Container(
+  Widget _expenseReceiptTile(ExpenseEntry expense) => Container(
     padding: const EdgeInsets.all(10),
     decoration: BoxDecoration(
       color: Colors.white,
@@ -628,18 +646,7 @@ class _StatisticsScreenState extends State<StatisticsScreen> {
       children: [
         ClipRRect(
           borderRadius: BorderRadius.circular(6),
-          child: Image.network(
-            receipt.imageUrl,
-            width: 82,
-            height: 88,
-            fit: BoxFit.cover,
-            errorBuilder: (context, error, stackTrace) => Container(
-              width: 82,
-              height: 88,
-              color: AppColors.chip,
-              child: const Icon(Icons.receipt_long_outlined, color: AppColors.textSecondary),
-            ),
-          ),
+          child: _expenseReceiptImage(expense.receiptImagePath, width: 82, height: 88),
         ),
         const SizedBox(width: 13),
         Expanded(
@@ -650,7 +657,7 @@ class _StatisticsScreenState extends State<StatisticsScreen> {
                 children: [
                   Expanded(
                     child: Text(
-                      'HĐ: #VN-${receipt.id.toString().padLeft(6, '0')}',
+                      'HĐ: #VN-${expense.id.toString().padLeft(6, '0')}',
                       style: AppTheme.monoLabel.copyWith(fontSize: 10),
                     ),
                   ),
@@ -665,16 +672,35 @@ class _StatisticsScreenState extends State<StatisticsScreen> {
                 ],
               ),
               const SizedBox(height: 8),
-              const Text(
-                'Hóa đơn chi tiêu',
+              Text(
+                expense.merchant.isNotEmpty ? expense.merchant : expense.categoryName,
                 maxLines: 1,
                 overflow: TextOverflow.ellipsis,
                 style: TextStyle(fontSize: 15, fontWeight: FontWeight.w600),
               ),
               const SizedBox(height: 6),
-              Text(_receiptDate(receipt.createdAt), style: AppTheme.monoLabel.copyWith(fontSize: 10)),
-              const SizedBox(height: 3),
-              const Text('Ảnh chứng từ đã lưu', style: TextStyle(fontSize: 10, color: AppColors.textSecondary)),
+              Row(
+                children: [
+                  Expanded(
+                    child: Text(
+                      '${expense.categoryName} · ${_expenseDate(expense.spentAt)}',
+                      maxLines: 1,
+                      overflow: TextOverflow.ellipsis,
+                      style: AppTheme.monoLabel.copyWith(fontSize: 9),
+                    ),
+                  ),
+                  const SizedBox(width: 5),
+                  Text(
+                    _money(expense.amount.toDouble()).replaceAll('₫', 'đ'),
+                    style: const TextStyle(
+                      fontFamily: AppFonts.mono,
+                      fontSize: 11,
+                      color: AppColors.primary,
+                      fontWeight: FontWeight.w700,
+                    ),
+                  ),
+                ],
+              ),
             ],
           ),
         ),
@@ -682,7 +708,39 @@ class _StatisticsScreenState extends State<StatisticsScreen> {
     ),
   );
 
-  void _showAllReceipts() {
+  Widget _expenseReceiptImage(String path, {required double width, required double height}) => FutureBuilder<String>(
+    future: _imageUrlCache.putIfAbsent(path, () => _expenseService.imageDownloadUrl(path)),
+    builder: (context, snapshot) {
+      if (snapshot.hasError) {
+        return _receiptImagePlaceholder(width, height);
+      }
+      if (!snapshot.hasData) {
+        return Container(
+          width: width,
+          height: height,
+          color: AppColors.chip,
+          alignment: Alignment.center,
+          child: const SizedBox(width: 18, height: 18, child: CircularProgressIndicator(strokeWidth: 2)),
+        );
+      }
+      return Image.network(
+        snapshot.data!,
+        width: width,
+        height: height,
+        fit: BoxFit.cover,
+        errorBuilder: (context, error, stackTrace) => _receiptImagePlaceholder(width, height),
+      );
+    },
+  );
+
+  Widget _receiptImagePlaceholder(double width, double height) => Container(
+    width: width,
+    height: height,
+    color: AppColors.chip,
+    child: const Icon(Icons.receipt_long_outlined, color: AppColors.textSecondary),
+  );
+
+  void _showAllExpenseReceipts() {
     showModalBottomSheet<void>(
       context: context,
       isScrollControlled: true,
@@ -707,9 +765,9 @@ class _StatisticsScreenState extends State<StatisticsScreen> {
               Expanded(
                 child: ListView.separated(
                   padding: const EdgeInsets.fromLTRB(16, 4, 16, 20),
-                  itemCount: _receipts.length,
+                  itemCount: _expenseReceipts.length,
                   separatorBuilder: (context, index) => const SizedBox(height: 10),
-                  itemBuilder: (context, index) => _receiptTile(_receipts[index]),
+                  itemBuilder: (context, index) => _expenseReceiptTile(_expenseReceipts[index]),
                 ),
               ),
             ],
@@ -719,13 +777,10 @@ class _StatisticsScreenState extends State<StatisticsScreen> {
     );
   }
 
-  static String _receiptDate(DateTime value) {
-    final local = value.toLocal();
-    final day = local.day.toString().padLeft(2, '0');
-    final month = local.month.toString().padLeft(2, '0');
-    final hour = local.hour.toString().padLeft(2, '0');
-    final minute = local.minute.toString().padLeft(2, '0');
-    return '$day/$month/${local.year} · $hour:$minute';
+  static String _expenseDate(DateTime value) {
+    final day = value.day.toString().padLeft(2, '0');
+    final month = value.month.toString().padLeft(2, '0');
+    return '$day/$month/${value.year}';
   }
 
   Widget _card({required Widget child}) => Container(
@@ -786,23 +841,35 @@ class _StatisticsScreenState extends State<StatisticsScreen> {
       for (final item in summary.daily) {
         monthly[item.date.month - 1] += item.amount;
       }
-      return [for (var i = 0; i < monthly.length; i++) _ChartPoint('${i + 1}', monthly[i])];
+      return [for (var i = 0; i < monthly.length; i++) _ChartPoint('${i + 1}', monthly[i], 'Tháng ${i + 1}')];
     }
     final days = List.generate(
       summary.endDate.difference(summary.startDate).inDays + 1,
       (index) => summary.startDate.add(Duration(days: index)),
     );
     final amounts = {for (final item in summary.daily) _dayKey(item.date): item.amount};
-    return [for (final day in days) _ChartPoint('${day.day}', amounts[_dayKey(day)] ?? 0)];
+    return [
+      for (final day in days)
+        _ChartPoint(
+          '${day.day}',
+          amounts[_dayKey(day)] ?? 0,
+          '${day.day.toString().padLeft(2, '0')}/${day.month.toString().padLeft(2, '0')}',
+        ),
+    ];
+  }
+
+  static double _chartMaximum(double value) {
+    if (value <= 0) return 1;
+    final step = value >= 200000
+        ? 250000.0
+        : value >= 100000
+        ? 100000.0
+        : 50000.0;
+    return (value / step).ceil() * step;
   }
 
   static String _dayKey(DateTime value) => '${value.year}-${value.month}-${value.day}';
   static int _percentage(double amount, double total) => total <= 0 ? 0 : (amount / total * 100).round();
-  static double _chartLabelInterval(int count) => count > 20
-      ? 5
-      : count > 10
-      ? 2
-      : 1;
   static String _compactMoney(double value) =>
       value >= 1000000 ? '${(value / 1000000).toStringAsFixed(0)}tr' : '${(value / 1000).toStringAsFixed(0)}k';
 
@@ -814,10 +881,138 @@ class _StatisticsScreenState extends State<StatisticsScreen> {
 }
 
 class _ChartPoint {
-  const _ChartPoint(this.label, this.amount);
+  const _ChartPoint(this.label, this.amount, this.dateLabel);
 
   final String label;
   final double amount;
+  final String dateLabel;
+}
+
+class _DailySpendingChartPainter extends CustomPainter {
+  const _DailySpendingChartPainter({
+    required this.bars,
+    required this.maxY,
+    required this.peakIndex,
+    required this.period,
+  });
+
+  final List<_ChartPoint> bars;
+  final double maxY;
+  final int peakIndex;
+  final String period;
+
+  @override
+  void paint(Canvas canvas, Size size) {
+    if (bars.isEmpty || size.width <= 0 || size.height <= 0) return;
+    const left = 4.0;
+    const right = 53.0;
+    const top = 18.0;
+    const bottom = 31.0;
+    final plotRight = math.max(left + 1, size.width - right);
+    final plotBottom = size.height - bottom;
+    final plotHeight = math.max(1.0, plotBottom - top);
+    final plotWidth = plotRight - left;
+    final interval = maxY / 2;
+
+    for (var tick = 1; tick <= 2; tick++) {
+      final value = interval * tick;
+      final y = plotBottom - (value / maxY) * plotHeight;
+      _drawDashedLine(canvas, Offset(left, y), Offset(plotRight, y));
+      _drawText(
+        canvas,
+        '${_compact(value)} đ',
+        Offset(plotRight + 7, y - 7),
+        const TextStyle(fontFamily: AppFonts.mono, fontSize: 9, color: AppColors.textSecondary),
+      );
+    }
+
+    canvas.drawLine(Offset(left, plotBottom), Offset(plotRight, plotBottom), Paint()..color = const Color(0xFFD8D0CA));
+
+    final groupWidth = plotWidth / bars.length;
+    final barWidth = math.min(12.0, groupWidth * 0.68);
+    for (var i = 0; i < bars.length; i++) {
+      final amount = bars[i].amount;
+      if (amount <= 0) continue;
+      final centerX = left + groupWidth * (i + 0.5);
+      final barTop = plotBottom - (amount / maxY).clamp(0.0, 1.0).toDouble() * plotHeight;
+      final rect = Rect.fromLTRB(centerX - barWidth / 2, barTop, centerX + barWidth / 2, plotBottom);
+      final isPeak = i == peakIndex;
+      if (isPeak) {
+        canvas.drawRRect(
+          RRect.fromRectAndRadius(rect.inflate(2), const Radius.circular(2)),
+          Paint()
+            ..color = const Color(0xFFE6A19A)
+            ..style = PaintingStyle.stroke
+            ..strokeWidth = 1,
+        );
+      }
+      canvas.drawRRect(
+        RRect.fromRectAndRadius(rect, const Radius.circular(2)),
+        Paint()..color = isPeak ? const Color(0xFFB92F1D) : const Color(0xFFEAE1D8),
+      );
+      if (isPeak) {
+        canvas.drawCircle(Offset(centerX, math.max(7.0, barTop - 13)), 5, Paint()..color = const Color(0xFFB92F1D));
+      }
+    }
+
+    for (final index in _labelIndexes()) {
+      final centerX = left + groupWidth * (index + 0.5);
+      final isPeak = index == peakIndex;
+      _drawText(
+        canvas,
+        period == 'year' ? bars[index].label : bars[index].dateLabel,
+        Offset(centerX, plotBottom + 7),
+        TextStyle(
+          fontFamily: AppFonts.mono,
+          fontSize: 9,
+          fontWeight: isPeak ? FontWeight.w700 : FontWeight.normal,
+          color: isPeak ? const Color(0xFFB92F1D) : AppColors.textSecondary,
+        ),
+        centered: true,
+      );
+    }
+  }
+
+  List<int> _labelIndexes() {
+    if (bars.length == 1) return const [0];
+    final indexes = <int>{0, bars.length - 1, peakIndex};
+    if (period == 'month') {
+      final tenthDay = bars.indexWhere((item) => item.label == '10');
+      if (tenthDay >= 0) indexes.add(tenthDay);
+    } else if (period == 'year') {
+      indexes.addAll([3, 6, 9].where((index) => index < bars.length));
+    }
+    indexes.removeWhere((index) => index < 0 || index >= bars.length);
+    return indexes.toList()..sort();
+  }
+
+  void _drawDashedLine(Canvas canvas, Offset start, Offset end) {
+    const dash = 3.0;
+    const gap = 4.0;
+    final paint = Paint()..color = const Color(0xFFF0E1DC);
+    for (var x = start.dx; x < end.dx; x += dash + gap) {
+      canvas.drawLine(Offset(x, start.dy), Offset(math.min(x + dash, end.dx), end.dy), paint);
+    }
+  }
+
+  void _drawText(Canvas canvas, String text, Offset position, TextStyle style, {bool centered = false}) {
+    final painter = TextPainter(
+      text: TextSpan(text: text, style: style),
+      textDirection: TextDirection.ltr,
+      maxLines: 1,
+    )..layout();
+    painter.paint(canvas, Offset(centered ? position.dx - painter.width / 2 : position.dx, position.dy));
+  }
+
+  static String _compact(double amount) =>
+      amount >= 1000000 ? '${(amount / 1000000).toStringAsFixed(0)}tr' : '${(amount / 1000).toStringAsFixed(0)}k';
+
+  @override
+  bool shouldRepaint(covariant _DailySpendingChartPainter oldDelegate) =>
+      oldDelegate.bars != bars ||
+      oldDelegate.maxY != maxY ||
+      oldDelegate.peakIndex != peakIndex ||
+      oldDelegate.period != period;
 }
 
 class _EmptyChart extends StatelessWidget {

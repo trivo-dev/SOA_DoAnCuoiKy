@@ -33,6 +33,7 @@ class ExpenseService {
     int? categoryId,
     int? walletId,
     String? status,
+    bool hasReceipt = false,
     DateTime? from,
     DateTime? to,
   }) async {
@@ -41,6 +42,7 @@ class ExpenseService {
     if (categoryId != null) params['category'] = '$categoryId';
     if (walletId != null) params['wallet_id'] = '$walletId';
     if (status != null && status.isNotEmpty) params['status'] = status;
+    if (hasReceipt) params['has_receipt'] = 'true';
     if (from != null) params['from'] = _dateOnly(from);
     if (to != null) params['to'] = _dateOnly(to);
     final uri = Uri.parse('${ApiConstants.baseUrl}${ApiConstants.expenses}').replace(queryParameters: params);

@@ -92,4 +92,3 @@ class TesseractSmokeTests(SimpleTestCase):
             image.save(image_path)
             parsed = parse_receipt_text(recognize_receipt(image_path))
         self.assertEqual(parsed['total_amount'], 60567)
-
