@@ -7,6 +7,7 @@ import 'edit_personal_info_screen.dart';
 import 'security_screen.dart';
 import '../login/login_screen.dart';
 import '../receipt_capture/receipt_capture_screen.dart';
+import '../expenses/expense_list_screen.dart';
 import '../reminder_settings/reminder_settings_screen.dart';
 import '../wallet/wallet_screen.dart';
 
@@ -457,7 +458,13 @@ class _ProfileScreenState extends State<ProfileScreen> {
             _navItem(Icons.receipt_long_outlined, 'Trang chủ', () {
               Navigator.of(context).pop();
             }),
-            _navItem(Icons.account_balance_wallet_outlined, 'Giao dịch', _comingSoon),
+            _navItem(
+              Icons.account_balance_wallet_outlined,
+              'Giao dịch',
+              () => Navigator.of(context).push(
+                MaterialPageRoute(builder: (_) => const ExpenseListScreen()),
+              ),
+            ),
             _cameraNav(),
             _navItem(Icons.bar_chart_outlined, 'Thống kê', _comingSoon),
             _navItem(Icons.person, 'Cá nhân', () {}, selected: true),
