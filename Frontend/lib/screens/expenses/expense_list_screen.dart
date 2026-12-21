@@ -130,6 +130,7 @@ class _ExpenseListScreenState extends State<ExpenseListScreen> {
   }
 
   Future<void> _openForm({ExpenseEntry? expense}) async {
+    if (expense != null && !expense.isEditable) return;
     final changed = await Navigator.of(context).push<bool>(
       MaterialPageRoute(
         builder: (_) => ExpenseFormScreen(expenseService: _service, expense: expense),
@@ -412,7 +413,12 @@ class _ExpenseListScreenState extends State<ExpenseListScreen> {
               alignment: Alignment.centerLeft,
               child: Padding(
                 padding: const EdgeInsets.only(left: 52, top: 4),
-                child: Text(expense.note, style: const TextStyle(fontSize: 12, color: AppColors.textSecondary)),
+                child: Text(
+                  expense.note,
+                  maxLines: 2,
+                  overflow: TextOverflow.ellipsis,
+                  style: const TextStyle(fontSize: 12, color: AppColors.textSecondary),
+                ),
               ),
             ),
           const SizedBox(height: 7),
@@ -430,18 +436,6 @@ class _ExpenseListScreenState extends State<ExpenseListScreen> {
                   style: TextStyle(fontSize: 9, fontWeight: FontWeight.bold, color: _statusColor(expense)),
                 ),
               ),
-              if (expense.rejectionReason.isNotEmpty)
-                Expanded(
-                  child: Padding(
-                    padding: const EdgeInsets.only(left: 7),
-                    child: Text(
-                      expense.rejectionReason,
-                      maxLines: 1,
-                      overflow: TextOverflow.ellipsis,
-                      style: const TextStyle(fontSize: 10, color: AppColors.ink),
-                    ),
-                  ),
-                ),
               if (expense.lastOperationError.isNotEmpty && expense.rejectionReason.isEmpty)
                 Expanded(
                   child: Padding(
@@ -454,20 +448,33 @@ class _ExpenseListScreenState extends State<ExpenseListScreen> {
                     ),
                   ),
                 ),
-              if (expense.isEditable)
-                IconButton(
-                  visualDensity: VisualDensity.compact,
-                  tooltip: 'Sửa',
-                  onPressed: () => _openForm(expense: expense),
-                  icon: const Icon(Icons.edit_outlined, size: 18),
-                ),
-              if (expense.isEditable || (expense.status == 'pending' && expense.pendingAction == 'create'))
-                IconButton(
-                  visualDensity: VisualDensity.compact,
-                  tooltip: 'Xóa',
-                  onPressed: () => _delete(expense),
-                  icon: const Icon(Icons.delete_outline, size: 18),
-                ),
+              const Spacer(),
+              Row(
+                mainAxisSize: MainAxisSize.min,
+                children: [
+                  if (expense.isEditable)
+                    IconButton(
+                      visualDensity: VisualDensity.compact,
+                      constraints: const BoxConstraints.tightFor(width: 32, height: 32),
+                      padding: EdgeInsets.zero,
+                      tooltip: 'Sửa',
+                      onPressed: () => _openForm(expense: expense),
+                      icon: const Icon(Icons.edit_outlined, size: 18),
+                    ),
+                  if (expense.status != 'completed' || expense.isEditable || expense.pendingAction.isNotEmpty)
+                    IconButton(
+                      visualDensity: VisualDensity.compact,
+                      constraints: const BoxConstraints.tightFor(width: 32, height: 32),
+                      padding: EdgeInsets.zero,
+                      tooltip: 'Xóa',
+                      onPressed: expense.pendingAction.isEmpty ||
+                              (expense.status == 'pending' && expense.pendingAction == 'create')
+                          ? () => _delete(expense)
+                          : null,
+                      icon: const Icon(Icons.delete_outline, size: 18),
+                    ),
+                ],
+              ),
             ],
           ),
         ],

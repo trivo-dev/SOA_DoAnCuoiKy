@@ -54,7 +54,7 @@ class ExpenseEntry {
   final String lastOperationError;
 
   bool get isPending => status == 'pending' || pendingAction.isNotEmpty;
-  bool get isEditable => (status == 'completed' || status == 'rejected') && pendingAction.isEmpty;
+  bool get isEditable => status == 'completed' && pendingAction.isEmpty;
 
   factory ExpenseEntry.fromJson(Map<String, dynamic> json) => ExpenseEntry(
     id: (json['id'] as num).toInt(),

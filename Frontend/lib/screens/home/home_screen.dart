@@ -101,7 +101,7 @@ class _HomeScreenState extends State<HomeScreen> {
     try {
       final page = await _expenseService.listExpenses(page: 1);
       if (!mounted || requestVersion != _recentRequestVersion) return;
-      // Keep requests that may still resolve, but hide failed/cancelled entries from the home feed.
+      // Keep active/completed expenses in the home feed; hide rejected and cancelled entries.
       final recent = page.items
           .where((expense) => expense.status != 'rejected' && expense.status != 'cancelled')
           .take(4)
@@ -694,11 +694,16 @@ class _HomeScreenState extends State<HomeScreen> {
 
   Widget _buildRecentExpense(ExpenseEntry expense) {
     final isCompleted = expense.status == 'completed';
-    final (statusLabel, statusColor) = switch (expense.status) {
-      'completed' => ('ĐÃ GHI NHẬN', AppColors.ink),
-      'cancel_pending' => ('ĐANG HỦY', const Color(0xFF9B6A13)),
-      _ => (expense.pendingAction == 'delete' ? 'ĐANG HỦY' : 'ĐANG XỬ LÝ', const Color(0xFF9B6A13)),
-    };
+    final (statusLabel, statusColor) = expense.pendingAction == 'update'
+        ? ('ĐANG SỬA', const Color(0xFF9B6A13))
+        : expense.pendingAction == 'delete'
+        ? ('ĐANG XÓA', const Color(0xFF9B6A13))
+        : switch (expense.status) {
+            'completed' => ('ĐÃ GHI NHẬN', const Color(0xFF377657)),
+            'rejected' => ('BỊ TỪ CHỐI', AppColors.ink),
+            'cancel_pending' => ('ĐANG HỦY', const Color(0xFF9B6A13)),
+            _ => ('ĐANG XỬ LÝ', const Color(0xFF9B6A13)),
+          };
     final amount = expense.amount.toString().replaceAllMapped(
       RegExp(r'(\d)(?=(\d{3})+(?!\d))'),
       (match) => '${match[1]}.',
@@ -729,12 +734,31 @@ class _HomeScreenState extends State<HomeScreen> {
                       children: [
                         Text(title, maxLines: 1, overflow: TextOverflow.ellipsis,
                           style: const TextStyle(fontSize: 13, fontWeight: FontWeight.w700, color: ink)),
-                        const SizedBox(height: 3),
-                        Text(
-                          '${expense.spentAt.day}/${expense.spentAt.month}/${expense.spentAt.year} · $statusLabel',
-                          maxLines: 1,
-                          overflow: TextOverflow.ellipsis,
-                          style: TextStyle(fontSize: 10, color: statusColor),
+                        const SizedBox(height: 4),
+                        Row(
+                          children: [
+                            Flexible(
+                              child: Text(
+                                '${expense.spentAt.day}/${expense.spentAt.month}/${expense.spentAt.year}',
+                                maxLines: 1,
+                                overflow: TextOverflow.ellipsis,
+                                style: const TextStyle(fontSize: 10, color: muted),
+                              ),
+                            ),
+                            const SizedBox(width: 5),
+                            Container(
+                              padding: const EdgeInsets.symmetric(horizontal: 6, vertical: 2),
+                              decoration: BoxDecoration(
+                                color: statusColor.withValues(alpha: 0.1),
+                                borderRadius: BorderRadius.circular(20),
+                              ),
+                              child: Text(
+                                statusLabel,
+                                maxLines: 1,
+                                style: TextStyle(fontSize: 9, fontWeight: FontWeight.bold, color: statusColor),
+                              ),
+                            ),
+                          ],
                         ),
                       ],
                     ),
@@ -745,7 +769,7 @@ class _HomeScreenState extends State<HomeScreen> {
                   ],
                   const SizedBox(width: 8),
                   Text(
-                    '${isCompleted ? '−' : ''}$amount đ',
+                    '-$amount đ',
                     textAlign: TextAlign.end,
                     style: TextStyle(
                       fontSize: 12,
