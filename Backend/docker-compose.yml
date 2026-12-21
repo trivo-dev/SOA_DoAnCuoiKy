@@ -135,7 +135,6 @@ services:
     <<: *web
     build:
       context: .
-      dockerfile: Dockerfile.scan
     working_dir: /app/services/scan_service
     environment:
       <<: *backend-env
@@ -206,7 +205,6 @@ services:
     <<: *worker
     build:
       context: .
-      dockerfile: Dockerfile.scan
     working_dir: /app/services/scan_service
     command: python manage.py relay_outbox
     environment:
@@ -230,7 +228,8 @@ services:
       SCAN_TIMEOUT_SECONDS: 60
     volumes:
       - receipt-media:/app/services/receipt_service/media:ro
-      - scan-models:/home/app/.paddlex
+    cpus: 1.0
+    mem_limit: 768m
     depends_on:
       scan-service: {condition: service_healthy}
       receipt-service: {condition: service_healthy}
@@ -335,4 +334,3 @@ volumes:
   postgres-data:
   rabbitmq-data:
   receipt-media:
-  scan-models:

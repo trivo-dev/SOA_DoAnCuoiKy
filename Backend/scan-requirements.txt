@@ -1,3 +1,2 @@
-# Kept out of the shared backend image; only Scan/OCR containers install Paddle.
-paddlepaddle==3.2.0
-paddleocr==3.8.0
+# OCR uses the system Tesseract binary and Vietnamese/English trained data.
+# Keep this file for scan-only Python dependencies if the worker needs any later.

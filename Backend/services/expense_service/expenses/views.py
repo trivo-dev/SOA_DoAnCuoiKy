@@ -1,10 +1,11 @@
 from datetime import date
 
-from django.db import transaction
+from django.db import IntegrityError, transaction
 from django.db.models import ProtectedError, Q
 from django.http import Http404
 from django.utils.dateparse import parse_date
 from rest_framework import status, viewsets
+from rest_framework.decorators import action
 from rest_framework.exceptions import ValidationError
 from rest_framework.response import Response
 
@@ -74,6 +75,44 @@ class ExpenseViewSet(viewsets.ModelViewSet):
 
         return queryset
 
+    def create(self, request, *args, **kwargs):
+        serializer = self.get_serializer(data=request.data)
+        serializer.is_valid(raise_exception=True)
+        scan_job_id = serializer.validated_data.get('scan_job_id')
+        if scan_job_id is not None:
+            existing = Expense.objects.filter(user_id=request.user.id, scan_job_id=scan_job_id).first()
+            if existing:
+                return Response(self.get_serializer(existing).data, status=status.HTTP_200_OK)
+
+        try:
+            self.perform_create(serializer)
+        except IntegrityError:
+            # The unique constraint closes the race between simultaneous retries.
+            if scan_job_id is None:
+                raise
+            existing = Expense.objects.filter(user_id=request.user.id, scan_job_id=scan_job_id).first()
+            if existing is None:
+                raise
+            return Response(self.get_serializer(existing).data, status=status.HTTP_200_OK)
+
+        headers = self.get_success_headers(serializer.data)
+        return Response(serializer.data, status=status.HTTP_201_CREATED, headers=headers)
+
+    @action(detail=False, methods=['get'], url_path='scan-links')
+    def scan_links(self, request):
+        raw_ids = request.query_params.get('scan_job_ids', '')
+        try:
+            scan_ids = {int(value) for value in raw_ids.split(',') if value}
+        except ValueError as error:
+            raise ValidationError({'scan_job_ids': 'Danh sách scan_job_ids không hợp lệ.'}) from error
+        if len(scan_ids) > 500 or any(value < 1 for value in scan_ids):
+            raise ValidationError({'scan_job_ids': 'Danh sách scan_job_ids không hợp lệ.'})
+        links = Expense.objects.filter(
+            user_id=request.user.id,
+            scan_job_id__in=scan_ids,
+        ).values('scan_job_id', 'id', 'status', 'pending_action')
+        return Response(list(links))
+
     def perform_create(self, serializer):
         with transaction.atomic():
             expense = serializer.save(
@@ -126,6 +165,10 @@ class ExpenseViewSet(viewsets.ModelViewSet):
             if expense.status == Expense.Status.REJECTED:
                 values = {**expense_snapshot(expense), **serializer.validated_data}
                 values['category_id'] = values.pop('category').pk if isinstance(values.get('category'), Category) else values.get('category_id')
+                source_scan_job_id = expense.scan_job_id
+                if source_scan_job_id is not None:
+                    expense.scan_job_id = None
+                    expense.save(update_fields=['scan_job_id', 'updated_at'])
                 values.pop('expense_id', None)
                 values.pop('category_name', None)
                 expense = Expense.objects.create(
@@ -137,6 +180,7 @@ class ExpenseViewSet(viewsets.ModelViewSet):
                     merchant=values.get('merchant', ''),
                     note=values.get('note', ''),
                     receipt_image_path=values.get('receipt_image_path', ''),
+                    scan_job_id=source_scan_job_id,
                     status=Expense.Status.PENDING,
                     pending_action=Expense.PendingAction.CREATE,
                 )
@@ -160,11 +204,7 @@ class ExpenseViewSet(viewsets.ModelViewSet):
                 expense.save(update_fields=['pending_action', 'last_operation_error', 'updated_at'])
                 publish(
                     'expense.update_requested',
-                    {
-                        'expense_id': expense.pk,
-                        'wallet_id': new_data['wallet_id'],
-                        'amount': new_data['amount'],
-                    },
+                    new_data,
                     user_id=expense.user_id,
                 )
             else:

@@ -1,12 +1,12 @@
 # Scan/OCR service
 
-`scan-service` accepts a receipt ID, verifies ownership through `receipt-service`, and queues OCR. `scan-worker` reads the verified file from the read-only `receipt-media` volume, runs Vietnamese PaddleOCR, parses total/date/merchant, suggests a category, and publishes `scan.completed` or `scan.failed` through the outbox.
+`scan-service` accepts a receipt ID, verifies ownership through `receipt-service`, and queues OCR. `scan-worker` reads the verified file from the read-only `receipt-media` volume, runs one Vietnamese/English Tesseract pass, extracts only the payable total in integer VND, and publishes `scan.completed` or `scan.failed` through the outbox. Other expense fields remain manual in the app.
 
 ## API
 
 - `POST /api/scans/` with `{"receipt_id": 123}` returns `202` and a queued job.
 - `GET /api/scans/{id}/` returns job status and parsed fields. Jobs are scoped to the signed-in user.
-- `POST /api/scans/{id}/feedback/` accepts corrected `merchant`, `total_amount`, `spent_at` (`YYYY-MM-DD`), and `category_slug`. Merchant/category corrections become per-user suggestions for later scans.
+- `POST /api/scans/{id}/feedback/` accepts only a corrected integer `total_amount`.
 
 ## Local Docker
 
@@ -16,7 +16,7 @@ From the repository root, rebuild/start only the Scan containers with:
 docker compose up -d --build scan-service scan-relay scan-worker
 ```
 
-The first OCR request downloads Vietnamese OCR models into the persistent `scan-models` volume. The worker limits OCR processing to 60 seconds per receipt.
+Tesseract and its language data are installed in the worker image; scans do not download or retain model files. The worker preprocesses images in memory, caps the longest dimension at 2,400 pixels, runs one OCR process at a time, and is limited to one CPU and 768 MB RAM. The uploaded receipt itself remains in `receipt-media` so the user can keep the original bill; OCR text is not persisted.
 
 ## Accuracy measurement
 

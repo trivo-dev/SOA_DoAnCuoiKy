@@ -1,4 +1,4 @@
-"""Scan service: receipt OCR jobs and category suggestions."""
+"""Scan service: receipt total-amount OCR jobs."""
 
 import os
 import sys
@@ -11,7 +11,7 @@ from soa_common.settings_base import *  # noqa: E402,F401,F403
 from soa_common.settings_base import COMMON_APPS, database_config, env_bool  # noqa: E402
 
 SERVICE_NAME = 'scan-service'
-SERVICE_DESCRIPTION = 'Quét hóa đơn, trích xuất dữ liệu bằng OCR và gợi ý danh mục.'
+SERVICE_DESCRIPTION = 'Quét tổng tiền hóa đơn bằng OCR.'
 SERVICE_PORT = int(os.environ.get('SCAN_SERVICE_PORT', '8006'))
 SERVICE_AUTO_REGISTER = env_bool('SERVICE_AUTO_REGISTER', 'True')
 
