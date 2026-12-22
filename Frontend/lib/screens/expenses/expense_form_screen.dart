@@ -326,12 +326,10 @@ class _ExpenseFormScreenState extends State<ExpenseFormScreen> {
                     decoration: const InputDecoration(
                       labelText: 'Ghi chú',
                       alignLabelWithHint: true,
-                      prefixIcon: Align(
-                        alignment: Alignment.topCenter,
-                        heightFactor: 1,
-                        child: Padding(padding: EdgeInsets.only(top: 10), child: Icon(Icons.notes_outlined)),
-                      ),
+                      prefixIcon: Icon(Icons.notes_outlined),
                     ),
+                    textAlign: TextAlign.start,
+                    textAlignVertical: TextAlignVertical.top,
                   ),
                   const SizedBox(height: 8),
                   _buildImageCard(),

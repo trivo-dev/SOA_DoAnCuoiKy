@@ -6,6 +6,9 @@ import '../../core/theme/app_theme.dart';
 import '../../models/expense.dart';
 import '../../services/api_exception.dart';
 import '../../services/expense_service.dart';
+import '../profile/profile_screen.dart';
+import '../receipt_capture/receipt_capture_screen.dart';
+import '../statistics/statistics_screen.dart';
 import 'expense_form_screen.dart';
 
 class ExpenseListScreen extends StatefulWidget {
@@ -32,6 +35,7 @@ class _ExpenseListScreenState extends State<ExpenseListScreen> {
   bool _hasNext = false;
   bool _loading = true;
   bool _loadingMore = false;
+  bool _showStatistics = false;
   Timer? _pendingTimer;
   Timer? _searchTimer;
   int _requestVersion = 0;
@@ -130,6 +134,7 @@ class _ExpenseListScreenState extends State<ExpenseListScreen> {
   }
 
   Future<void> _openForm({ExpenseEntry? expense}) async {
+    if (expense != null && !expense.isEditable) return;
     final changed = await Navigator.of(context).push<bool>(
       MaterialPageRoute(
         builder: (_) => ExpenseFormScreen(expenseService: _service, expense: expense),
@@ -216,23 +221,107 @@ class _ExpenseListScreenState extends State<ExpenseListScreen> {
     return expense.status == 'completed' ? const Color(0xFF377657) : AppColors.ink;
   }
 
+  void _onNavigationTap(int index) {
+    if (index == 1 || index == 3) {
+      setState(() => _showStatistics = index == 3);
+      return;
+    }
+    if (index == 0) {
+      Navigator.of(context).popUntil((route) => route.isFirst);
+    } else if (index == 2) {
+      Navigator.of(context).push(MaterialPageRoute(builder: (_) => const ReceiptCaptureScreen()));
+    } else if (index == 4) {
+      Navigator.of(context).popUntil((route) => route.isFirst);
+      Navigator.of(context).push(MaterialPageRoute(builder: (_) => const ProfileScreen()));
+    }
+  }
+
+  Widget _buildBottomNavigation() => Container(
+    decoration: const BoxDecoration(
+      color: Color(0xFFFFFAF5),
+      border: Border(top: BorderSide(color: AppColors.headerBorder)),
+    ),
+    child: SafeArea(
+      top: false,
+      child: Padding(
+        padding: const EdgeInsets.fromLTRB(4, 6, 4, 5),
+        child: Row(
+          crossAxisAlignment: CrossAxisAlignment.end,
+          children: [
+            _navItem(0, Icons.receipt_long_outlined, 'Trang chủ'),
+            _navItem(1, Icons.account_balance_wallet_outlined, 'Giao dịch'),
+            Expanded(
+              child: InkWell(
+                onTap: () => _onNavigationTap(2),
+                child: Column(
+                  mainAxisSize: MainAxisSize.min,
+                  children: [
+                    Container(
+                      width: 46,
+                      height: 46,
+                      decoration: const BoxDecoration(color: AppColors.primary, shape: BoxShape.circle),
+                      child: const Icon(Icons.camera_alt_outlined, color: Colors.white, size: 23),
+                    ),
+                    const SizedBox(height: 3),
+                    const Text('Chụp hóa đơn', style: TextStyle(fontSize: 9, color: AppColors.textSecondary)),
+                  ],
+                ),
+              ),
+            ),
+            _navItem(3, Icons.bar_chart_outlined, 'Thống kê'),
+            _navItem(4, Icons.person_outline, 'Cá nhân'),
+          ],
+        ),
+      ),
+    ),
+  );
+
+  Widget _navItem(int index, IconData icon, String label) {
+    final selected = _showStatistics ? index == 3 : index == 1;
+    final color = selected ? AppColors.primary : AppColors.textSecondary;
+    return Expanded(
+      child: InkWell(
+        onTap: () => _onNavigationTap(index),
+        child: Column(
+          mainAxisSize: MainAxisSize.min,
+          children: [
+            Icon(icon, size: 21, color: color),
+            const SizedBox(height: 5),
+            Text(
+              label,
+              textAlign: TextAlign.center,
+              style: TextStyle(fontSize: 9, fontWeight: selected ? FontWeight.bold : FontWeight.normal, color: color),
+            ),
+          ],
+        ),
+      ),
+    );
+  }
+
   @override
   Widget build(BuildContext context) {
     return Scaffold(
       appBar: AppBar(
-        title: const Text('Khoản chi'),
-        actions: [
-          IconButton(onPressed: () => _loadExpenses(reset: true), tooltip: 'Tải lại', icon: const Icon(Icons.refresh)),
-        ],
+        title: Text(_showStatistics ? 'Thống kê' : 'Khoản chi'),
+        actions: _showStatistics
+            ? const []
+            : [
+                IconButton(onPressed: () => _loadExpenses(reset: true), tooltip: 'Tải lại', icon: const Icon(Icons.refresh)),
+              ],
       ),
-      floatingActionButton: FloatingActionButton.extended(
-        onPressed: () => _openForm(),
-        backgroundColor: AppColors.primary,
-        foregroundColor: Colors.white,
-        icon: const Icon(Icons.add),
-        label: const Text('Thêm khoản chi'),
-      ),
-      body: RefreshIndicator(
+      floatingActionButton: _showStatistics
+          ? null
+          : FloatingActionButton.extended(
+              onPressed: () => _openForm(),
+              backgroundColor: AppColors.primary,
+              foregroundColor: Colors.white,
+              icon: const Icon(Icons.add),
+              label: const Text('Thêm khoản chi'),
+            ),
+      bottomNavigationBar: _buildBottomNavigation(),
+      body: _showStatistics
+          ? const StatisticsScreen()
+          : RefreshIndicator(
         onRefresh: () => _loadExpenses(reset: true),
         child: ListView(
           padding: const EdgeInsets.fromLTRB(16, 12, 16, 100),
@@ -312,7 +401,7 @@ class _ExpenseListScreenState extends State<ExpenseListScreen> {
             ],
           ],
         ),
-      ),
+            ),
     );
   }
 
@@ -412,7 +501,12 @@ class _ExpenseListScreenState extends State<ExpenseListScreen> {
               alignment: Alignment.centerLeft,
               child: Padding(
                 padding: const EdgeInsets.only(left: 52, top: 4),
-                child: Text(expense.note, style: const TextStyle(fontSize: 12, color: AppColors.textSecondary)),
+                child: Text(
+                  expense.note,
+                  maxLines: 2,
+                  overflow: TextOverflow.ellipsis,
+                  style: const TextStyle(fontSize: 12, color: AppColors.textSecondary),
+                ),
               ),
             ),
           const SizedBox(height: 7),
@@ -430,18 +524,6 @@ class _ExpenseListScreenState extends State<ExpenseListScreen> {
                   style: TextStyle(fontSize: 9, fontWeight: FontWeight.bold, color: _statusColor(expense)),
                 ),
               ),
-              if (expense.rejectionReason.isNotEmpty)
-                Expanded(
-                  child: Padding(
-                    padding: const EdgeInsets.only(left: 7),
-                    child: Text(
-                      expense.rejectionReason,
-                      maxLines: 1,
-                      overflow: TextOverflow.ellipsis,
-                      style: const TextStyle(fontSize: 10, color: AppColors.ink),
-                    ),
-                  ),
-                ),
               if (expense.lastOperationError.isNotEmpty && expense.rejectionReason.isEmpty)
                 Expanded(
                   child: Padding(
@@ -454,20 +536,33 @@ class _ExpenseListScreenState extends State<ExpenseListScreen> {
                     ),
                   ),
                 ),
-              if (expense.isEditable)
-                IconButton(
-                  visualDensity: VisualDensity.compact,
-                  tooltip: 'Sửa',
-                  onPressed: () => _openForm(expense: expense),
-                  icon: const Icon(Icons.edit_outlined, size: 18),
-                ),
-              if (expense.isEditable || (expense.status == 'pending' && expense.pendingAction == 'create'))
-                IconButton(
-                  visualDensity: VisualDensity.compact,
-                  tooltip: 'Xóa',
-                  onPressed: () => _delete(expense),
-                  icon: const Icon(Icons.delete_outline, size: 18),
-                ),
+              const Spacer(),
+              Row(
+                mainAxisSize: MainAxisSize.min,
+                children: [
+                  if (expense.isEditable)
+                    IconButton(
+                      visualDensity: VisualDensity.compact,
+                      constraints: const BoxConstraints.tightFor(width: 32, height: 32),
+                      padding: EdgeInsets.zero,
+                      tooltip: 'Sửa',
+                      onPressed: () => _openForm(expense: expense),
+                      icon: const Icon(Icons.edit_outlined, size: 18),
+                    ),
+                  if (expense.status != 'completed' || expense.isEditable || expense.pendingAction.isNotEmpty)
+                    IconButton(
+                      visualDensity: VisualDensity.compact,
+                      constraints: const BoxConstraints.tightFor(width: 32, height: 32),
+                      padding: EdgeInsets.zero,
+                      tooltip: 'Xóa',
+                      onPressed: expense.pendingAction.isEmpty ||
+                              (expense.status == 'pending' && expense.pendingAction == 'create')
+                          ? () => _delete(expense)
+                          : null,
+                      icon: const Icon(Icons.delete_outline, size: 18),
+                    ),
+                ],
+              ),
             ],
           ),
         ],

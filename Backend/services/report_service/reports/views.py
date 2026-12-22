@@ -49,4 +49,3 @@ class BudgetViewSet(viewsets.ModelViewSet):
             budget = serializer.save()
             BudgetAlertSent.objects.filter(budget=budget).delete()
             check_budget_alerts(budget.user_id, new={'day': budget.month})
-

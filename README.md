@@ -31,11 +31,7 @@ ExpenseSnap/
 └── docs/
 ```
 
-<<<<<<< Updated upstream
-Các service `expense` (8003), `report` (8004) và `scan` (8006) đang được phát triển. `wallet-service` (8005) quản lý ví, khoản thu, chuyển ví, sổ cái và tham gia saga chi tiêu qua RabbitMQ.
-=======
-Các service `expense` (8003), `wallet` (8005) và `scan` (8006) đang được phát triển. `report-service` (8004) cung cấp tổng kết chi tiêu và ngân sách; Gateway đã có đường dẫn tới các service nghiệp vụ.
->>>>>>> Stashed changes
+Các service `expense` (8003), `report` (8004), `wallet` (8005) và `scan` (8006) cung cấp khoản chi, thống kê/ngân sách, quản lý ví và OCR. Wallet tham gia saga chi tiêu qua RabbitMQ.
 
 ## Yêu cầu
 
@@ -151,7 +147,6 @@ Chạy được trên **máy ảo Android, điện thoại thật (USB hoặc Wi
 
 Xác thực bằng header `Authorization: Bearer <access>`. Hợp đồng đầy đủ của từng service xem tại `http://127.0.0.1:<cổng>/api/docs/`.
 
-<<<<<<< Updated upstream
 | Method | URL | Mô tả |
 |--------|-----|-------|
 | POST | `/api/auth/firebase/` | Đổi Firebase ID token (`id_token`, `full_name` tùy chọn) lấy user + JWT |
@@ -161,20 +156,17 @@ Xác thực bằng header `Authorization: Bearer <access>`. Hợp đồng đầy
 | GET / POST | `/api/receipts/` | Danh sách / upload ảnh hóa đơn (multipart, trường `image`, tối đa 10MB) |
 | GET / DELETE | `/api/receipts/<id>/` | Xem / xóa ảnh hóa đơn |
 | GET | `/api/receipts/stats/` | Số hóa đơn tổng và hôm nay |
-<<<<<<< Updated upstream
-| GET / POST | `/api/wallets/` | Danh sách ví (tự tạo ví Tiền mặt mặc định) / tạo ví (`name`, `type`, `opening_balance`, `note`; kết nối trình diễn dùng `connection_provider`, `connection_identifier` đã che và `is_demo_connection`) |
-| GET | `/api/wallets/account/` | ID tài khoản hiện tại để nhận chuyển tiền nội bộ |
-| GET / PATCH / DELETE | `/api/wallets/<id>/` | Xem, sửa thông tin và số dư (ghi sổ điều chỉnh), lưu trữ ví |
-| GET | `/api/wallets/summary/` | Tổng số dư và số ví đang hoạt động |
-| GET | `/api/wallets/<id>/ledger/` | Sổ cái của ví |
-| GET / POST | `/api/incomes/` | Danh sách / ghi khoản thu (`wallet_id`, `amount`, `description`, `idempotency_key`) |
-| GET / POST | `/api/transfers/` | Danh sách / chuyển tiền (`source_wallet_id`, `destination_wallet_id`, `amount`, `note`, `idempotency_key`; thêm `recipient_user_id` cho tài khoản khác) |
-=======
 | GET | `/api/summary/?period=day/week/month/year&date=YYYY-MM-DD` | Tổng chi, so sánh kỳ trước, nhóm theo danh mục và theo ngày trong kỳ |
 | GET | `/api/summary/daily/?date=YYYY-MM-DD` | Tổng chi và danh mục trong một ngày |
 | GET / POST | `/api/budgets/` | Danh sách / tạo ngân sách theo tháng (có thể giới hạn theo danh mục) |
 | GET / PUT / DELETE | `/api/budgets/<id>/` | Xem / sửa / xóa ngân sách của bạn |
->>>>>>> Stashed changes
+| GET / POST | `/api/wallets/` | Danh sách ví / tạo ví (`name`, `type`, `opening_balance`, `note`) |
+| GET | `/api/wallets/account/` | ID tài khoản hiện tại để nhận chuyển tiền nội bộ |
+| GET / PATCH / DELETE | `/api/wallets/<id>/` | Xem, sửa thông tin/số dư, lưu trữ ví |
+| GET | `/api/wallets/summary/` | Tổng số dư và số ví đang hoạt động |
+| GET | `/api/wallets/<id>/ledger/` | Sổ cái của ví |
+| GET / POST | `/api/incomes/` | Danh sách / ghi khoản thu |
+| GET / POST | `/api/transfers/` | Danh sách / chuyển tiền nội bộ |
 | POST | `/api/devices/` | Đăng ký thiết bị nhận thông báo đẩy (`fcm_token`, `platform`: `android`/`ios`/`web`) |
 | DELETE | `/api/devices/<token>/` | Hủy thiết bị khi đăng xuất |
 | GET | `/api/notifications/?unread=&page=` | Hộp thư 30 ngày gần nhất, 20 mục mỗi trang |
@@ -183,25 +175,6 @@ Xác thực bằng header `Authorization: Bearer <access>`. Hợp đồng đầy
 | GET / PUT | `/api/reminder-settings/` | Giờ nhắc ghi chép, bật/tắt, các loại thông báo không muốn nhận |
 | GET | `/api/overview/` | API tổng hợp cho màn hình chính. Service nào hỏng thì phần đó là `null` và có tên trong `degraded` |
 | GET | `/api/services/` | Danh mục service đang chạy |
-=======
-| Method       | URL                                                           | Mô tả                                                                                              |
-| ------------ | ------------------------------------------------------------- | -------------------------------------------------------------------------------------------------- |
-| POST         | `/api/auth/firebase/`                                         | Đổi Firebase ID token (`id_token`, `full_name` tùy chọn) lấy user + JWT                            |
-| POST         | `/api/auth/token/refresh/`                                    | Làm mới access token                                                                               |
-| GET          | `/api/auth/me/`                                               | Thông tin người dùng hiện tại                                                                      |
-| POST         | `/api/auth/password-reset/request/` · `verify/` · `complete/` | Quên mật khẩu bằng OTP qua email                                                                   |
-| GET / POST   | `/api/receipts/`                                              | Danh sách / upload ảnh hóa đơn (multipart, trường `image`, tối đa 10MB)                            |
-| GET / DELETE | `/api/receipts/<id>/`                                         | Xem / xóa ảnh hóa đơn                                                                              |
-| GET          | `/api/receipts/stats/`                                        | Số hóa đơn tổng và hôm nay                                                                         |
-| POST         | `/api/devices/`                                               | Đăng ký thiết bị nhận thông báo đẩy (`fcm_token`, `platform`: `android`/`ios`/`web`)               |
-| DELETE       | `/api/devices/<token>/`                                       | Hủy thiết bị khi đăng xuất                                                                         |
-| GET          | `/api/notifications/?unread=&page=`                           | Hộp thư 30 ngày gần nhất, 20 mục mỗi trang                                                         |
-| GET          | `/api/notifications/unread-count/`                            | Số thông báo chưa đọc                                                                              |
-| POST         | `/api/notifications/<id>/read/` · `read-all/`                 | Đánh dấu đã đọc một / tất cả                                                                       |
-| GET / PUT    | `/api/reminder-settings/`                                     | Giờ nhắc ghi chép, bật/tắt, các loại thông báo không muốn nhận                                     |
-| GET          | `/api/overview/`                                              | API tổng hợp cho màn hình chính. Service nào hỏng thì phần đó là `null` và có tên trong `degraded` |
-| GET          | `/api/services/`                                              | Danh mục service đang chạy                                                                         |
->>>>>>> Stashed changes
 
 ## Kiểm thử
 
