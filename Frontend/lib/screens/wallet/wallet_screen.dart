@@ -1,10 +1,19 @@
+import 'dart:async';
+
 import 'package:flutter/material.dart';
 import 'package:flutter/services.dart';
+import 'package:firebase_auth/firebase_auth.dart';
 
 import '../../core/theme/app_theme.dart';
 import '../../services/wallet_service.dart';
+import '../../services/personal_profile_service.dart';
+import '../../services/push_messaging.dart';
+import '../../services/push_service.dart';
+import '../notifications/notifications_screen.dart';
 import 'wallet_creation_screen.dart';
 import 'wallet_edit_screen.dart';
+import 'wallet_qr_transfer_flow.dart';
+import 'wallet_receive_qr.dart';
 
 class WalletScreen extends StatefulWidget {
   const WalletScreen({super.key});
@@ -24,13 +33,42 @@ class _WalletScreenState extends State<WalletScreen> {
   bool _loading = true;
   String? _loadError;
   int? _accountId;
+  String? _transferNotice;
+  Timer? _transferNoticeTimer;
+  StreamSubscription<PushMessage>? _pushSubscription;
 
   int get total => wallets.fold(0, (sum, item) => sum + item.balance);
 
   @override
   void initState() {
     super.initState();
+    _pushSubscription = PushService.instance.foregroundMessages.listen((message) {
+      if (message.data['kind'] != 'wallet_transfer') return;
+      final title = message.title?.trim();
+      _showTransferNotice(title == null || title.isEmpty ? 'Có giao dịch chuyển tiền mới.' : title);
+    });
     _loadWallets();
+  }
+
+  @override
+  void dispose() {
+    _transferNoticeTimer?.cancel();
+    _pushSubscription?.cancel();
+    super.dispose();
+  }
+
+  void _showTransferNotice(String message) {
+    _transferNoticeTimer?.cancel();
+    setState(() => _transferNotice = message);
+    _transferNoticeTimer = Timer(const Duration(seconds: 6), () {
+      if (mounted) setState(() => _transferNotice = null);
+    });
+  }
+
+  void _openNotificationInbox() {
+    _transferNoticeTimer?.cancel();
+    setState(() => _transferNotice = null);
+    Navigator.of(context).push<void>(MaterialPageRoute(builder: (_) => const NotificationsScreen()));
   }
 
   Future<void> _loadWallets() async {
@@ -102,25 +140,47 @@ class _WalletScreenState extends State<WalletScreen> {
     String selectedId = wallets.first.id;
     final data = await showDialog<({String walletId, int amount, String note})>(
       context: context,
-      builder: (dialogContext) => StatefulBuilder(builder: (context, refresh) => AlertDialog(
-        title: const Text('Ghi nhận khoản thu'),
-        content: Column(mainAxisSize: MainAxisSize.min, children: [
-          DropdownButtonFormField<String>(value: selectedId, decoration: const InputDecoration(labelText: 'Ví nhận'),
-            items: wallets.map((w) => DropdownMenuItem(value: w.id, child: Text(w.name))).toList(),
-            onChanged: (value) { if (value != null) refresh(() => selectedId = value); }),
-          TextField(controller: amountController, keyboardType: TextInputType.number,
-            decoration: const InputDecoration(labelText: 'Số tiền (VND)')),
-          TextField(controller: noteController, decoration: const InputDecoration(labelText: 'Mô tả')),
-        ]),
-        actions: [TextButton(onPressed: () => Navigator.pop(dialogContext), child: const Text('Hủy')),
-          FilledButton(onPressed: () {
-            final amount = int.tryParse(amountController.text.replaceAll(RegExp(r'[^0-9]'), ''));
-            if (amount == null || amount <= 0) return;
-            Navigator.pop(dialogContext, (walletId: selectedId, amount: amount, note: noteController.text.trim()));
-          }, child: const Text('Lưu'))],
-      )),
+      builder: (dialogContext) => StatefulBuilder(
+        builder: (context, refresh) => AlertDialog(
+          title: const Text('Ghi nhận khoản thu'),
+          content: Column(
+            mainAxisSize: MainAxisSize.min,
+            children: [
+              DropdownButtonFormField<String>(
+                value: selectedId,
+                decoration: const InputDecoration(labelText: 'Ví nhận'),
+                items: wallets.map((w) => DropdownMenuItem(value: w.id, child: Text(w.name))).toList(),
+                onChanged: (value) {
+                  if (value != null) refresh(() => selectedId = value);
+                },
+              ),
+              TextField(
+                controller: amountController,
+                keyboardType: TextInputType.number,
+                decoration: const InputDecoration(labelText: 'Số tiền (VND)'),
+              ),
+              TextField(
+                controller: noteController,
+                decoration: const InputDecoration(labelText: 'Mô tả'),
+              ),
+            ],
+          ),
+          actions: [
+            TextButton(onPressed: () => Navigator.pop(dialogContext), child: const Text('Hủy')),
+            FilledButton(
+              onPressed: () {
+                final amount = int.tryParse(amountController.text.replaceAll(RegExp(r'[^0-9]'), ''));
+                if (amount == null || amount <= 0) return;
+                Navigator.pop(dialogContext, (walletId: selectedId, amount: amount, note: noteController.text.trim()));
+              },
+              child: const Text('Lưu'),
+            ),
+          ],
+        ),
+      ),
     );
-    amountController.dispose(); noteController.dispose();
+    amountController.dispose();
+    noteController.dispose();
     if (data == null || !mounted) return;
     try {
       await _service.addIncome(
@@ -132,81 +192,240 @@ class _WalletScreenState extends State<WalletScreen> {
       await _loadWallets();
       if (mounted) ScaffoldMessenger.of(context).showSnackBar(const SnackBar(content: Text('Đã ghi nhận khoản thu.')));
     } catch (error) {
-      if (mounted) ScaffoldMessenger.of(context).showSnackBar(SnackBar(content: Text('Không ghi được khoản thu: $error')));
+      if (mounted)
+        ScaffoldMessenger.of(context).showSnackBar(SnackBar(content: Text('Không ghi được khoản thu: $error')));
     }
   }
 
-  Future<void> transferMoney() async {
+  Future<void> transferMoney({WalletRecipient? scannedRecipient}) async {
     final amountController = TextEditingController();
     final noteController = TextEditingController();
     final recipientUserController = TextEditingController();
     final recipientWalletController = TextEditingController();
     String sourceId = wallets.first.id;
     String destinationId = wallets.length > 1 ? wallets[1].id : wallets.first.id;
-    bool crossAccount = false;
+    String recipientName = scannedRecipient?.accountName.trim() ?? '';
+    if (recipientName.isEmpty && scannedRecipient != null) recipientName = scannedRecipient.walletName;
+    if (scannedRecipient != null) {
+      recipientUserController.text = '${scannedRecipient.userId}';
+      recipientWalletController.text = scannedRecipient.walletId;
+    }
+    bool crossAccount = scannedRecipient != null;
     final data = await showDialog<({String source, String destination, int? recipientUserId, int amount, String note})>(
       context: context,
-      builder: (dialogContext) => StatefulBuilder(builder: (context, refresh) => AlertDialog(
-        scrollable: true,
-        title: const Text('Chuyển tiền'),
-        content: Column(mainAxisSize: MainAxisSize.min, children: [
-          DropdownButtonFormField<bool>(value: crossAccount,
-            decoration: const InputDecoration(labelText: 'Hình thức'),
-            items: const [
-              DropdownMenuItem(value: false, child: Text('Giữa các ví của tôi')),
-              DropdownMenuItem(value: true, child: Text('Đến tài khoản khác')),
-            ], onChanged: (value) { if (value != null) refresh(() => crossAccount = value); }),
-          DropdownButtonFormField<String>(value: sourceId, decoration: const InputDecoration(labelText: 'Từ ví'),
-            items: wallets.map((w) => DropdownMenuItem(value: w.id, child: Text(w.name))).toList(),
-            onChanged: (value) { if (value != null) refresh(() => sourceId = value); }),
-          if (!crossAccount)
-            DropdownButtonFormField<String>(value: destinationId, decoration: const InputDecoration(labelText: 'Đến ví'),
-              items: wallets.map((w) => DropdownMenuItem(value: w.id, child: Text(w.name))).toList(),
-              onChanged: (value) { if (value != null) refresh(() => destinationId = value); })
-          else ...[
-            TextField(controller: recipientUserController, keyboardType: TextInputType.number,
-              decoration: const InputDecoration(labelText: 'ID tài khoản người nhận')),
-            TextField(controller: recipientWalletController, keyboardType: TextInputType.number,
-              decoration: const InputDecoration(labelText: 'ID ví người nhận')),
+      builder: (dialogContext) => StatefulBuilder(
+        builder: (context, refresh) => AlertDialog(
+          scrollable: true,
+          title: const Text('Chuyển tiền'),
+          content: Column(
+            mainAxisSize: MainAxisSize.min,
+            children: [
+              if (scannedRecipient == null)
+                DropdownButtonFormField<bool>(
+                  value: crossAccount,
+                  decoration: const InputDecoration(labelText: 'Hình thức'),
+                  items: const [
+                    DropdownMenuItem(value: false, child: Text('Giữa các ví của tôi')),
+                    DropdownMenuItem(value: true, child: Text('Đến tài khoản khác')),
+                  ],
+                  onChanged: (value) {
+                    if (value != null) refresh(() => crossAccount = value);
+                  },
+                ),
+              DropdownButtonFormField<String>(
+                value: sourceId,
+                decoration: const InputDecoration(labelText: 'Từ ví'),
+                items: wallets.map((w) => DropdownMenuItem(value: w.id, child: Text(w.name))).toList(),
+                onChanged: (value) {
+                  if (value != null) refresh(() => sourceId = value);
+                },
+              ),
+              if (!crossAccount)
+                DropdownButtonFormField<String>(
+                  value: destinationId,
+                  decoration: const InputDecoration(labelText: 'Đến ví'),
+                  items: wallets.map((w) => DropdownMenuItem(value: w.id, child: Text(w.name))).toList(),
+                  onChanged: (value) {
+                    if (value != null) refresh(() => destinationId = value);
+                  },
+                )
+              else ...[
+                if (scannedRecipient != null) ...[
+                  Text('Người nhận: $recipientName'),
+                  Text('Ví nhận: ${scannedRecipient.walletName} · ${scannedRecipient.provider}'),
+                  if (scannedRecipient.identifier.isNotEmpty) Text('Số nhận: ${scannedRecipient.identifier}'),
+                ] else ...[
+                  TextField(
+                    controller: recipientUserController,
+                    keyboardType: TextInputType.number,
+                    decoration: const InputDecoration(labelText: 'ID tài khoản người nhận'),
+                  ),
+                  TextField(
+                    controller: recipientWalletController,
+                    keyboardType: TextInputType.number,
+                    decoration: const InputDecoration(labelText: 'ID ví người nhận'),
+                  ),
+                ],
+              ],
+              TextField(
+                controller: amountController,
+                keyboardType: TextInputType.number,
+                autofocus: scannedRecipient != null,
+                inputFormatters: [ThousandsSeparatorInputFormatter()],
+                decoration: const InputDecoration(labelText: 'Số tiền (VND)'),
+              ),
+              TextField(
+                controller: noteController,
+                decoration: const InputDecoration(labelText: 'Ghi chú'),
+              ),
+            ],
+          ),
+          actions: [
+            TextButton(
+              onPressed: () {
+                FocusScope.of(dialogContext).unfocus();
+                Navigator.pop(dialogContext);
+              },
+              child: const Text('Hủy'),
+            ),
+            FilledButton(
+              onPressed: () {
+                final amount = int.tryParse(amountController.text.replaceAll(RegExp(r'[^0-9]'), ''));
+                final recipientUserId = crossAccount ? int.tryParse(recipientUserController.text.trim()) : null;
+                final recipientWalletId = crossAccount
+                    ? int.tryParse(recipientWalletController.text.trim())?.toString()
+                    : destinationId;
+                if (amount == null ||
+                    amount <= 0 ||
+                    recipientWalletId == null ||
+                    (!crossAccount && sourceId == recipientWalletId) ||
+                    (crossAccount && (recipientUserId == null || recipientUserId == _accountId)))
+                  return;
+                FocusScope.of(dialogContext).unfocus();
+                Navigator.pop(dialogContext, (
+                  source: sourceId,
+                  destination: recipientWalletId,
+                  recipientUserId: recipientUserId,
+                  amount: amount,
+                  note: noteController.text.trim(),
+                ));
+              },
+              child: const Text('Chuyển'),
+            ),
           ],
-          TextField(controller: amountController, keyboardType: TextInputType.number,
-            inputFormatters: [ThousandsSeparatorInputFormatter()],
-            decoration: const InputDecoration(labelText: 'Số tiền (VND)')),
-          TextField(controller: noteController, decoration: const InputDecoration(labelText: 'Ghi chú')),
-        ]),
-        actions: [TextButton(onPressed: () {
-          FocusScope.of(dialogContext).unfocus();
-          Navigator.pop(dialogContext);
-        }, child: const Text('Hủy')),
-          FilledButton(onPressed: () {
-            final amount = int.tryParse(amountController.text.replaceAll(RegExp(r'[^0-9]'), ''));
-            final recipientUserId = crossAccount ? int.tryParse(recipientUserController.text.trim()) : null;
-            final recipientWalletId = crossAccount
-                ? int.tryParse(recipientWalletController.text.trim())?.toString()
-                : destinationId;
-            if (amount == null || amount <= 0 || recipientWalletId == null
-                || (!crossAccount && sourceId == recipientWalletId)
-                || (crossAccount && (recipientUserId == null || recipientUserId == _accountId))) return;
-            FocusScope.of(dialogContext).unfocus();
-            Navigator.pop(dialogContext, (source: sourceId, destination: recipientWalletId,
-              recipientUserId: recipientUserId, amount: amount, note: noteController.text.trim()));
-          }, child: const Text('Chuyển'))],
-      )),
+        ),
+      ),
     );
     // Let the dialog's reverse animation unmount its text fields before disposing their controllers.
     await Future<void>.delayed(const Duration(milliseconds: 300));
-    amountController.dispose(); noteController.dispose();
-    recipientUserController.dispose(); recipientWalletController.dispose();
+    amountController.dispose();
+    noteController.dispose();
+    recipientUserController.dispose();
+    recipientWalletController.dispose();
     if (data == null || !mounted) return;
+    if (scannedRecipient != null) {
+      final sourceWallet = wallets.firstWhere((wallet) => wallet.id == data.source);
+      final confirmed = await showDialog<bool>(
+        context: context,
+        builder: (dialogContext) => AlertDialog(
+          title: const Text('Xác nhận chuyển tiền'),
+          content: Text(
+            'Chuyển ${money(data.amount)} đ từ ví ${sourceWallet.name} đến '
+            '${scannedRecipient.walletName} · ${scannedRecipient.provider}?',
+          ),
+          actions: [
+            TextButton(onPressed: () => Navigator.pop(dialogContext, false), child: const Text('Quay lại')),
+            FilledButton(onPressed: () => Navigator.pop(dialogContext, true), child: const Text('Xác nhận')),
+          ],
+        ),
+      );
+      if (confirmed != true || !mounted) return;
+    }
     try {
-      await _service.transfer(sourceWalletId: data.source, destinationWalletId: data.destination,
-        recipientUserId: data.recipientUserId, amount: data.amount, note: data.note,
-        idempotencyKey: DateTime.now().microsecondsSinceEpoch.toString());
+      var senderName = FirebaseAuth.instance.currentUser?.displayName?.trim() ?? '';
+      try {
+        final profile = await PersonalProfileService().load();
+        if (profile.fullName.trim().isNotEmpty) senderName = profile.fullName.trim();
+      } catch (_) {
+        // Keep the Firebase display name if profile details are unavailable.
+      }
+      await _service.transfer(
+        sourceWalletId: data.source,
+        destinationWalletId: data.destination,
+        recipientUserId: data.recipientUserId,
+        senderName: senderName,
+        recipientName: scannedRecipient?.accountName ?? '',
+        amount: data.amount,
+        note: data.note,
+        idempotencyKey: DateTime.now().microsecondsSinceEpoch.toString(),
+      );
       await _loadWallets();
-      if (mounted) ScaffoldMessenger.of(context).showSnackBar(const SnackBar(content: Text('Đã chuyển tiền thành công.')));
+      if (mounted) {
+        final recipient = scannedRecipient?.accountName.isNotEmpty == true
+            ? scannedRecipient!.accountName
+            : scannedRecipient?.walletName;
+        _showTransferNotice(
+          recipient == null ? 'Đã chuyển tiền thành công.' : 'Đã chuyển ${money(data.amount)} đ đến $recipient.',
+        );
+      }
     } catch (error) {
       if (mounted) ScaffoldMessenger.of(context).showSnackBar(SnackBar(content: Text('Chuyển tiền thất bại: $error')));
     }
+  }
+
+  Future<void> scanAndTransfer() async {
+    final recipient = await Navigator.of(context)
+        .push<WalletRecipient>(MaterialPageRoute(builder: (_) => WalletQrScanner(service: _service)));
+    if (recipient == null || !mounted) return;
+    final details = await Navigator.of(context).push<QrTransferDetails>(
+      MaterialPageRoute(
+        builder: (_) => WalletQrTransferFlow(recipient: recipient, wallets: wallets),
+      ),
+    );
+    if (details == null || !mounted) return;
+    try {
+      var senderName = FirebaseAuth.instance.currentUser?.displayName?.trim() ?? '';
+      try {
+        final profile = await PersonalProfileService().load();
+        if (profile.fullName.trim().isNotEmpty) senderName = profile.fullName.trim();
+      } catch (_) {
+        // Keep the Firebase display name if profile details are unavailable.
+      }
+      await _service.transfer(
+        sourceWalletId: details.source,
+        destinationWalletId: recipient.walletId,
+        recipientUserId: recipient.userId,
+        senderName: senderName,
+        recipientName: recipient.accountName,
+        amount: details.amount,
+        note: details.note,
+        idempotencyKey: DateTime.now().microsecondsSinceEpoch.toString(),
+      );
+      await _loadWallets();
+      if (mounted) {
+        final name = recipient.accountName.trim().isEmpty ? recipient.walletName : recipient.accountName.trim();
+        _showTransferNotice('Đã chuyển ${money(details.amount)} đ đến $name.');
+      }
+    } catch (error) {
+      if (mounted) ScaffoldMessenger.of(context).showSnackBar(SnackBar(content: Text('Chuyển tiền thất bại: $error')));
+    }
+  }
+
+  Future<void> showReceiveQr(WalletRecord wallet) async {
+    if (_accountId == null) return;
+    var accountName = FirebaseAuth.instance.currentUser?.displayName?.trim() ?? '';
+    try {
+      final profile = await PersonalProfileService().load();
+      if (profile.fullName.trim().isNotEmpty) accountName = profile.fullName.trim();
+    } catch (_) {
+      // Firebase display name is enough if the profile document is unavailable.
+    }
+    if (!mounted) return;
+    await Navigator.of(context).push<void>(
+      MaterialPageRoute(
+        builder: (_) => WalletReceiveQr(wallet: wallet, accountId: _accountId!, accountName: accountName),
+      ),
+    );
   }
 
   @override
@@ -226,6 +445,44 @@ class _WalletScreenState extends State<WalletScreen> {
           icon: const Icon(Icons.add, color: red),
         ),
       ],
+      bottom: _transferNotice == null
+          ? null
+          : PreferredSize(
+              preferredSize: const Size.fromHeight(54),
+              child: Padding(
+                padding: const EdgeInsets.fromLTRB(16, 0, 16, 8),
+                child: Material(
+                  color: const Color(0xFFFFE9E3),
+                  borderRadius: BorderRadius.circular(8),
+                  child: InkWell(
+                    onTap: _openNotificationInbox,
+                    borderRadius: BorderRadius.circular(8),
+                    child: Padding(
+                      padding: const EdgeInsets.symmetric(horizontal: 12, vertical: 10),
+                      child: Row(
+                        children: [
+                          const Icon(Icons.notifications_active_outlined, color: red, size: 20),
+                          const SizedBox(width: 9),
+                          Expanded(
+                            child: Text(
+                              _transferNotice!,
+                              maxLines: 1,
+                              overflow: TextOverflow.ellipsis,
+                              style: const TextStyle(fontSize: 12, fontWeight: FontWeight.w600, color: ink),
+                            ),
+                          ),
+                          const SizedBox(width: 6),
+                          const Text(
+                            'Xem',
+                            style: TextStyle(fontSize: 12, color: red, fontWeight: FontWeight.w700),
+                          ),
+                        ],
+                      ),
+                    ),
+                  ),
+                ),
+              ),
+            ),
     ),
     body: _loading
         ? const Center(child: CircularProgressIndicator())
@@ -303,27 +560,32 @@ class _WalletScreenState extends State<WalletScreen> {
                     border: Border.all(color: border),
                     borderRadius: BorderRadius.circular(7),
                   ),
-                  child: Row(children: [
-                    Expanded(child: Text('ID tài khoản nhận tiền: $_accountId',
-                      style: const TextStyle(fontFamily: AppFonts.mono, fontSize: 10, color: muted))),
-                    IconButton(
-                      visualDensity: VisualDensity.compact,
-                      tooltip: 'Sao chép ID tài khoản',
-                      onPressed: () {
-                        Clipboard.setData(ClipboardData(text: '$_accountId'));
-                        ScaffoldMessenger.of(context).showSnackBar(
-                          const SnackBar(content: Text('Đã sao chép ID tài khoản.')),
-                        );
-                      },
-                      icon: const Icon(Icons.copy, size: 16, color: muted),
-                    ),
-                  ]),
+                  child: Row(
+                    children: [
+                      Expanded(
+                        child: Text(
+                          'ID tài khoản nhận tiền: $_accountId',
+                          style: const TextStyle(fontFamily: AppFonts.mono, fontSize: 10, color: muted),
+                        ),
+                      ),
+                      IconButton(
+                        visualDensity: VisualDensity.compact,
+                        tooltip: 'Sao chép ID tài khoản',
+                        onPressed: () {
+                          Clipboard.setData(ClipboardData(text: '$_accountId'));
+                          ScaffoldMessenger.of(context)
+                              .showSnackBar(const SnackBar(content: Text('Đã sao chép ID tài khoản.')));
+                        },
+                        icon: const Icon(Icons.copy, size: 16, color: muted),
+                      ),
+                    ],
+                  ),
                 ),
                 const SizedBox(height: 10),
               ],
               Row(
                 children: [
-                  Expanded(child: action(Icons.add_circle_outline, 'Thêm khoản thu', wallets.isNotEmpty, addIncome)),
+                  Expanded(child: action(Icons.qr_code_scanner, 'Quét mã', wallets.isNotEmpty, scanAndTransfer)),
                   const SizedBox(width: 10),
                   Expanded(child: action(Icons.swap_horiz, 'Chuyển tiền', wallets.isNotEmpty, transferMoney)),
                 ],
@@ -387,11 +649,8 @@ class _WalletScreenState extends State<WalletScreen> {
           ),
   );
 
-  Widget action(IconData icon, String label, bool enabled, VoidCallback callback) => OutlinedButton.icon(
-    onPressed: enabled ? callback : null,
-    icon: Icon(icon, size: 16),
-    label: Text(label),
-  );
+  Widget action(IconData icon, String label, bool enabled, VoidCallback callback) =>
+      OutlinedButton.icon(onPressed: enabled ? callback : null, icon: Icon(icon, size: 16), label: Text(label));
 
   Widget walletTile(WalletRecord item) => InkWell(
     onTap: () => editWallet(item),
@@ -431,6 +690,15 @@ class _WalletScreenState extends State<WalletScreen> {
             '${money(item.balance)} đ',
             style: const TextStyle(fontFamily: AppFonts.mono, fontWeight: FontWeight.bold),
           ),
+          if (_accountId != null &&
+              item.isDemoConnection &&
+              item.connectionIdentifier.isNotEmpty &&
+              (item.type == 'Ngân hàng' || (item.type == 'Ví điện tử' && item.connectionProvider == 'MoMo')))
+            IconButton(
+              tooltip: 'Hiện QR nhận tiền',
+              onPressed: () => showReceiveQr(item),
+              icon: const Icon(Icons.qr_code_2, color: red),
+            ),
           const Icon(Icons.chevron_right, color: muted),
         ],
       ),
@@ -454,10 +722,7 @@ class ThousandsSeparatorInputFormatter extends TextInputFormatter {
     final digits = newValue.text.replaceAll(RegExp(r'\D'), '');
     if (digits.isEmpty) return const TextEditingValue(text: '');
 
-    final formatted = digits.replaceAllMapped(
-      RegExp(r'(\d)(?=(\d{3})+(?!\d))'),
-      (match) => '${match[1]}.',
-    );
+    final formatted = digits.replaceAllMapped(RegExp(r'(\d)(?=(\d{3})+(?!\d))'), (match) => '${match[1]}.');
     final digitsBeforeCursor = newValue.text
         .substring(0, newValue.selection.extentOffset.clamp(0, newValue.text.length).toInt())
         .replaceAll(RegExp(r'\D'), '')

@@ -8,6 +8,7 @@ from rest_framework.exceptions import ValidationError
 from rest_framework.response import Response
 from rest_framework.views import APIView
 
+from soa_common.messaging import publish
 from wallets.models import Income, LedgerEntry, Transfer, Wallet
 from wallets.serializers import (
     IncomeReadSerializer,
@@ -34,6 +35,29 @@ def ensure_default_wallet(user_id):
 
 class WalletViewSet(viewsets.ModelViewSet):
     serializer_class = WalletSerializer
+
+    @action(detail=False, methods=['get'], url_path='recipient')
+    def recipient(self, request):
+        provider = request.query_params.get('provider', '').strip()
+        identifier = request.query_params.get('identifier', '').strip()
+        if not provider or not identifier:
+            raise ValidationError({'detail': 'Provider and identifier are required.'})
+        matches = Wallet.objects.filter(
+            connection_provider__iexact=provider,
+            connection_identifier=identifier,
+            is_demo_connection=True,
+            archived=False,
+        )
+        if matches.count() != 1:
+            raise ValidationError({'detail': 'No unique active wallet matches this receive code.'})
+        wallet = matches.first()
+        return Response({
+            'user_id': wallet.user_id,
+            'wallet_id': wallet.pk,
+            'wallet_name': wallet.name,
+            'provider': wallet.connection_provider,
+            'identifier': wallet.connection_identifier,
+        })
 
     def get_queryset(self):
         if not self.request.user.is_authenticated:
@@ -258,6 +282,24 @@ class TransferView(APIView):
                     source_key=f'transfer:{transfer.id}:in',
                 ),
             ])
+            if recipient_id != sender_id:
+                publish(
+                    'wallet.transfer_completed',
+                    {
+                        'transfer_id': str(transfer.id),
+                        'sender_user_id': sender_id,
+                        'recipient_user_id': recipient_id,
+                        'sender_name': data['sender_name'].strip() or f'Người dùng {sender_id}',
+                        'recipient_name': data['recipient_name'].strip() or f'Người dùng {recipient_id}',
+                        'source_wallet_name': source.name,
+                        'destination_wallet_name': destination.name,
+                        'destination_provider': destination.connection_provider,
+                        'destination_identifier': destination.connection_identifier,
+                        'amount': data['amount'],
+                        'note': data['note'],
+                    },
+                    user_id=sender_id,
+                )
 
         return Response(TransferReadSerializer(transfer).data, status=status.HTTP_201_CREATED)
 

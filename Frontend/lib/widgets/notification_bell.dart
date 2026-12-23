@@ -51,6 +51,7 @@ class _NotificationBellState extends State<NotificationBell> {
 
   void _onMessage(PushMessage message) {
     _refresh();
+    if (message.data['kind'] == 'wallet_transfer') return;
     ScaffoldMessenger.of(context).showSnackBar(
       SnackBar(
         content: Text([message.title, message.body].nonNulls.join('\n')),

@@ -11,6 +11,7 @@ class NotificationKind(models.TextChoices):
     SCAN_FAILED = 'scan_failed', 'Đọc hóa đơn thất bại'
     EXPENSE_REJECTED = 'expense_rejected', 'Khoản chi bị từ chối'
     WALLET_NEGATIVE = 'wallet_negative', 'Ví bị âm'
+    WALLET_TRANSFER = 'wallet_transfer', 'Chuyển tiền'
     REMINDER = 'reminder', 'Nhắc ghi chép'
 
 

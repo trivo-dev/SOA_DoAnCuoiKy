@@ -1,4 +1,5 @@
 import 'dart:convert';
+
 import 'package:http/http.dart' as http;
 
 import '../core/constants/api_constants.dart';
@@ -7,9 +8,17 @@ import 'auth_service.dart';
 import 'authorized_client.dart';
 
 class WalletRecord {
-  const WalletRecord({required this.id, required this.name, required this.type,
-    required this.balance, required this.note, required this.createdAt,
-    this.connectionProvider = '', this.connectionIdentifier = '', this.isDemoConnection = false});
+  const WalletRecord({
+    required this.id,
+    required this.name,
+    required this.type,
+    required this.balance,
+    required this.note,
+    required this.createdAt,
+    this.connectionProvider = '',
+    this.connectionIdentifier = '',
+    this.isDemoConnection = false,
+  });
   final String id;
   final String name;
   final String type;
@@ -21,8 +30,10 @@ class WalletRecord {
   final bool isDemoConnection;
 
   factory WalletRecord.fromJson(Map<String, dynamic> json) => WalletRecord(
-    id: '${json['id']}', name: json['name'] as String? ?? '',
-    type: json['type'] as String? ?? 'Khác', balance: (json['balance'] as num?)?.toInt() ?? 0,
+    id: '${json['id']}',
+    name: json['name'] as String? ?? '',
+    type: json['type'] as String? ?? 'Khác',
+    balance: (json['balance'] as num?)?.toInt() ?? 0,
     note: json['note'] as String? ?? '',
     createdAt: DateTime.tryParse(json['created_at'] as String? ?? ''),
     connectionProvider: json['connection_provider'] as String? ?? '',
@@ -32,8 +43,15 @@ class WalletRecord {
 }
 
 class WalletLedgerEntry {
-  const WalletLedgerEntry({required this.id, required this.walletId, required this.kind,
-    required this.amount, required this.balanceAfter, required this.description, required this.createdAt});
+  const WalletLedgerEntry({
+    required this.id,
+    required this.walletId,
+    required this.kind,
+    required this.amount,
+    required this.balanceAfter,
+    required this.description,
+    required this.createdAt,
+  });
   final int id;
   final String walletId;
   final String kind;
@@ -42,8 +60,11 @@ class WalletLedgerEntry {
   final String description;
   final DateTime? createdAt;
   factory WalletLedgerEntry.fromJson(Map<String, dynamic> json) => WalletLedgerEntry(
-    id: (json['id'] as num).toInt(), walletId: '${json['wallet_id']}', kind: json['kind'] as String,
-    amount: (json['amount'] as num).toInt(), balanceAfter: (json['balance_after'] as num).toInt(),
+    id: (json['id'] as num).toInt(),
+    walletId: '${json['wallet_id']}',
+    kind: json['kind'] as String,
+    amount: (json['amount'] as num).toInt(),
+    balanceAfter: (json['balance_after'] as num).toInt(),
     description: json['description'] as String? ?? '',
     createdAt: DateTime.tryParse(json['created_at'] as String? ?? ''),
   );
@@ -51,27 +72,26 @@ class WalletLedgerEntry {
 
 class WalletService {
   WalletService({http.Client? client, AuthSession? session, AuthService? authService})
-      : _client = AuthorizedClient(client: client, session: session, authService: authService);
+    : _client = AuthorizedClient(client: client, session: session, authService: authService);
   final AuthorizedClient _client;
   static const _wallets = '/api/wallets/';
   static const _incomes = '/api/incomes/';
   static const _transfers = '/api/transfers/';
   static const _account = '/api/wallets/account/';
 
-  Future<http.Response> _send(String method, String path, {Map<String, dynamic>? body}) => _client.send(
-    (client, token) {
-      final uri = Uri.parse('${ApiConstants.baseUrl}$path');
-      final headers = {'Authorization': 'Bearer $token', if (body != null) 'Content-Type': 'application/json'};
-      final encoded = body == null ? null : jsonEncode(body);
-      return switch (method) {
-        'GET' => client.get(uri, headers: headers),
-        'POST' => client.post(uri, headers: headers, body: encoded),
-        'PATCH' => client.patch(uri, headers: headers, body: encoded),
-        'DELETE' => client.delete(uri, headers: headers),
-        _ => throw ArgumentError('Unsupported HTTP method'),
-      };
-    },
-  );
+  Future<http.Response> _send(String method, String path, {Map<String, dynamic>? body}) =>
+      _client.send((client, token) {
+        final uri = Uri.parse('${ApiConstants.baseUrl}$path');
+        final headers = {'Authorization': 'Bearer $token', if (body != null) 'Content-Type': 'application/json'};
+        final encoded = body == null ? null : jsonEncode(body);
+        return switch (method) {
+          'GET' => client.get(uri, headers: headers),
+          'POST' => client.post(uri, headers: headers, body: encoded),
+          'PATCH' => client.patch(uri, headers: headers, body: encoded),
+          'DELETE' => client.delete(uri, headers: headers),
+          _ => throw ArgumentError('Unsupported HTTP method'),
+        };
+      });
 
   dynamic _decode(http.Response response, Set<int> success) {
     if (!success.contains(response.statusCode)) throw ApiException.fromResponse(response);
@@ -90,9 +110,7 @@ class WalletService {
     if (rows is! List) {
       throw const FormatException('Wallet list response is not an array.');
     }
-    return rows
-        .map((row) => WalletRecord.fromJson(row as Map<String, dynamic>))
-        .toList();
+    return rows.map((row) => WalletRecord.fromJson(row as Map<String, dynamic>)).toList();
   }
 
   Future<int> getAccountId() async {
@@ -106,39 +124,117 @@ class WalletService {
     throw const FormatException('Account response has an invalid user_id.');
   }
 
-  Future<WalletRecord> createWallet({required String name, required String type,
-      required int balance, required String note, String connectionProvider = '',
-      String connectionIdentifier = '', bool isDemoConnection = false}) async => WalletRecord.fromJson(
-    _decode(await _send('POST', _wallets, body: {'name': name, 'type': type,
-      'opening_balance': balance, 'note': note, 'connection_provider': connectionProvider,
-      'connection_identifier': connectionIdentifier, 'is_demo_connection': isDemoConnection}), {201}) as Map<String, dynamic>);
+  Future<({int userId, String walletId, String walletName, String provider, String identifier})> resolveRecipient({
+    required String provider,
+    required String identifier,
+  }) async {
+    final query = Uri(queryParameters: {'provider': provider, 'identifier': identifier}).query;
+    final body = _decode(await _send('GET', '${_wallets}recipient/?$query'), {200}) as Map<String, dynamic>;
+    return (
+      userId: (body['user_id'] as num).toInt(),
+      walletId: '${body['wallet_id']}',
+      walletName: body['wallet_name'] as String? ?? '',
+      provider: body['provider'] as String? ?? provider,
+      identifier: body['identifier'] as String? ?? identifier,
+    );
+  }
 
-  Future<WalletRecord> updateWallet({required String id, required String name, required String type,
-      required int balance, required String note}) async => WalletRecord.fromJson(
-    _decode(await _send('PATCH', '$_wallets$id/', body: {'name': name, 'type': type,
-      'balance': balance, 'note': note}), {200}) as Map<String, dynamic>);
+  Future<WalletRecord> createWallet({
+    required String name,
+    required String type,
+    required int balance,
+    required String note,
+    String connectionProvider = '',
+    String connectionIdentifier = '',
+    bool isDemoConnection = false,
+  }) async => WalletRecord.fromJson(
+    _decode(
+      await _send(
+        'POST',
+        _wallets,
+        body: {
+          'name': name,
+          'type': type,
+          'opening_balance': balance,
+          'note': note,
+          'connection_provider': connectionProvider,
+          'connection_identifier': connectionIdentifier,
+          'is_demo_connection': isDemoConnection,
+        },
+      ),
+      {201},
+    ) as Map<String, dynamic>,
+  );
 
-  Future<void> archiveWallet(String id) async { _decode(await _send('DELETE', '$_wallets$id/'), {204}); }
+  Future<WalletRecord> updateWallet({
+    required String id,
+    required String name,
+    required String type,
+    required int balance,
+    required String note,
+  }) async => WalletRecord.fromJson(
+    _decode(
+      await _send('PATCH', '$_wallets$id/', body: {'name': name, 'type': type, 'balance': balance, 'note': note}),
+      {200},
+    ) as Map<String, dynamic>,
+  );
+
+  Future<void> archiveWallet(String id) async {
+    _decode(await _send('DELETE', '$_wallets$id/'), {204});
+  }
 
   Future<List<WalletLedgerEntry>> getLedger(String walletId) async {
     final data = _decode(await _send('GET', '$_wallets$walletId/ledger/'), {200}) as List<dynamic>;
     return data.map((row) => WalletLedgerEntry.fromJson(row as Map<String, dynamic>)).toList();
   }
 
-  Future<void> addIncome({required String walletId, required int amount,
-      required String description, required String idempotencyKey}) async {
-    _decode(await _send('POST', _incomes, body: {
-        'wallet_id': int.parse(walletId), 'amount': amount, 'description': description,
-        'idempotency_key': idempotencyKey,
-    }), {200, 201});
+  Future<void> addIncome({
+    required String walletId,
+    required int amount,
+    required String description,
+    required String idempotencyKey,
+  }) async {
+    _decode(
+      await _send(
+        'POST',
+        _incomes,
+        body: {
+          'wallet_id': int.parse(walletId),
+          'amount': amount,
+          'description': description,
+          'idempotency_key': idempotencyKey,
+        },
+      ),
+      {200, 201},
+    );
   }
 
-  Future<void> transfer({required String sourceWalletId, required String destinationWalletId,
-      int? recipientUserId, required int amount, required String note, required String idempotencyKey}) async {
-    _decode(await _send('POST', _transfers, body: {
-      'source_wallet_id': int.parse(sourceWalletId), 'destination_wallet_id': int.parse(destinationWalletId),
-      if (recipientUserId != null) 'recipient_user_id': recipientUserId,
-      'amount': amount, 'note': note, 'idempotency_key': idempotencyKey,
-    }), {200, 201});
+  Future<void> transfer({
+    required String sourceWalletId,
+    required String destinationWalletId,
+    int? recipientUserId,
+    String senderName = '',
+    String recipientName = '',
+    required int amount,
+    required String note,
+    required String idempotencyKey,
+  }) async {
+    _decode(
+      await _send(
+        'POST',
+        _transfers,
+        body: {
+          'source_wallet_id': int.parse(sourceWalletId),
+          'destination_wallet_id': int.parse(destinationWalletId),
+          if (recipientUserId != null) 'recipient_user_id': recipientUserId,
+          'sender_name': senderName,
+          'recipient_name': recipientName,
+          'amount': amount,
+          'note': note,
+          'idempotency_key': idempotencyKey,
+        },
+      ),
+      {200, 201},
+    );
   }
 }

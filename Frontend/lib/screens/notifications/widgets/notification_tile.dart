@@ -17,6 +17,7 @@ class NotificationTile extends StatelessWidget {
     'scan_failed' => Icons.broken_image_outlined,
     'expense_rejected' => Icons.money_off_outlined,
     'wallet_negative' => Icons.account_balance_wallet_outlined,
+    'wallet_transfer' => Icons.swap_horiz,
     'reminder' => Icons.edit_note_outlined,
     _ => Icons.notifications_none,
   };

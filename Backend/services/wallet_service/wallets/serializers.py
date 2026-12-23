@@ -45,6 +45,8 @@ class TransferSerializer(serializers.Serializer):
     recipient_user_id = serializers.IntegerField(min_value=1, required=False)
     amount = serializers.IntegerField(min_value=1)
     note = serializers.CharField(max_length=240, required=False, allow_blank=True, default='')
+    sender_name = serializers.CharField(max_length=120, required=False, allow_blank=True, default='')
+    recipient_name = serializers.CharField(max_length=120, required=False, allow_blank=True, default='')
     idempotency_key = serializers.CharField(max_length=100, allow_blank=False)
 
 
