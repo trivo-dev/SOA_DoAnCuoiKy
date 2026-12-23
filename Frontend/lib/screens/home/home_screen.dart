@@ -6,11 +6,14 @@ import 'package:firebase_auth/firebase_auth.dart';
 
 import '../../core/theme/app_theme.dart';
 import '../../models/expense.dart';
+import '../../models/report_summary.dart';
 import '../../services/api_exception.dart';
 import '../../services/expense_service.dart';
+import '../../services/report_service.dart';
 import '../../services/push_service.dart';
 import '../../widgets/notification_bell.dart';
 import '../notifications/notification_navigator.dart';
+import '../expenses/expense_detail_screen.dart';
 import '../expenses/expense_form_screen.dart';
 import '../expenses/expense_list_screen.dart';
 import '../receipt_capture/receipt_capture_screen.dart';
@@ -27,6 +30,10 @@ class HomeScreen extends StatefulWidget {
 class _HomeScreenState extends State<HomeScreen> {
   int _selectedIndex = 0;
   final ExpenseService _expenseService = ExpenseService();
+  final ReportService _reportService = ReportService();
+  ReportSummary? _monthlySummary;
+  ReportSummary? _weeklySummary;
+  bool _loadingHomeStats = true;
   List<ExpenseEntry> _recentExpenses = const [];
   bool _loadingRecent = true;
   String? _recentError;
@@ -54,6 +61,7 @@ class _HomeScreenState extends State<HomeScreen> {
   void initState() {
     super.initState();
     _loadRecentExpenses();
+    _loadHomeStats();
     // Chỉ tới được màn hình này khi đã đăng nhập, nên đây là lúc đăng ký nhận thông báo đẩy
     PushService.instance.start(onOpened: NotificationNavigator.openPush);
   }
@@ -88,7 +96,7 @@ class _HomeScreenState extends State<HomeScreen> {
         .then((_) {
           if (mounted) {
             setState(() => _selectedIndex = 0);
-            _loadRecentExpenses();
+            _refreshHomeData();
           }
         });
   }
@@ -107,11 +115,19 @@ class _HomeScreenState extends State<HomeScreen> {
           .where((expense) => expense.status != 'rejected' && expense.status != 'cancelled')
           .take(4)
           .toList();
+      final reportStatusChanged = recent.any((expense) =>
+          expense.status == 'completed' &&
+          !_recentExpenses.any((previous) => previous.id == expense.id && previous.status == 'completed'));
       setState(() {
         _recentExpenses = recent;
         _recentCount = recent.length;
         _loadingRecent = false;
       });
+      if (reportStatusChanged) {
+        Future<void>.delayed(const Duration(seconds: 1), () {
+          if (mounted) _loadHomeStats();
+        });
+      }
       if (recent.any((expense) => expense.isPending)) {
         _recentRefreshTimer ??= Timer.periodic(const Duration(seconds: 5), (_) {
           if (mounted && !_loadingRecent) _loadRecentExpenses();
@@ -137,11 +153,44 @@ class _HomeScreenState extends State<HomeScreen> {
     }
   }
 
+  Future<ReportSummary?> _tryLoadSummary(String period, DateTime date) async {
+    try {
+      return await _reportService.getSummary(period: period, date: date);
+    } catch (_) {
+      return null;
+    }
+  }
+
+  Future<void> _loadHomeStats() async {
+    final now = DateTime.now();
+    final summaries = await Future.wait([
+      _tryLoadSummary('month', now),
+      _tryLoadSummary('week', now),
+    ]);
+    if (!mounted) return;
+    setState(() {
+      _monthlySummary = summaries[0];
+      _weeklySummary = summaries[1];
+      _loadingHomeStats = false;
+    });
+  }
+
+  Future<void> _refreshHomeData() async {
+    await Future.wait([_loadRecentExpenses(), _loadHomeStats()]);
+  }
+
   Future<void> _openExpenseForm() async {
     final changed = await Navigator.of(context).push<bool>(
       MaterialPageRoute(builder: (_) => const ExpenseFormScreen()),
     );
-    if (changed == true && mounted) await _loadRecentExpenses();
+    if (changed == true && mounted) await _refreshHomeData();
+  }
+
+  Future<void> _openExpenseDetail(ExpenseEntry expense) async {
+    final changed = await Navigator.of(context).push<bool>(MaterialPageRoute(
+      builder: (_) => ExpenseDetailScreen(expense: expense, expenseService: _expenseService),
+    ));
+    if (changed == true && mounted) await _refreshHomeData();
   }
 
   void _onTabSelected(int index) {
@@ -309,183 +358,152 @@ class _HomeScreenState extends State<HomeScreen> {
 
   // ================= SUMMARY =================
 
+  String _formatMoney(num amount) => amount.round().toString().replaceAllMapped(
+    RegExp(r'(\d)(?=(\d{3})+(?!\d))'),
+    (match) => '${match[1]}.',
+  );
+
   Widget _buildSummaryCard() {
     final now = DateTime.now();
-
+    final summary = _monthlySummary;
+    final previous = summary?.previousTotal ?? 0;
+    final comparison = summary == null
+        ? 'Chưa tải được thống kê tháng này'
+        : 'Tháng trước: ${_formatMoney(previous)} đ';
     return Container(
       padding: const EdgeInsets.fromLTRB(18, 18, 18, 20),
-      decoration: BoxDecoration(
-        color: paper,
-        borderRadius: BorderRadius.circular(8),
-        border: Border.all(color: border),
-        boxShadow: AppTheme.cardShadow,
-      ),
+      decoration: BoxDecoration(color: paper, borderRadius: BorderRadius.circular(8), border: Border.all(color: border), boxShadow: AppTheme.cardShadow),
       child: Column(
         crossAxisAlignment: CrossAxisAlignment.start,
         children: [
-          Row(
-            children: [
-              Expanded(
-                child: Text(
-                  'HÓA ĐƠN TỔNG HỢP · KỲ '
-                  '${now.month}/${now.year}',
-                  style: const TextStyle(
-                    fontFamily: AppFonts.mono,
-                    fontSize: 9,
-                    color: muted,
-                  ),
-                ),
-              ),
-              const Text(
-                'NO. ----VN',
-                style: TextStyle(
-                  fontFamily: AppFonts.mono,
-                  fontSize: 9,
-                  color: muted,
-                ),
-              ),
-            ],
-          ),
-
+          Row(children: [
+            Expanded(child: Text('TỔNG CHI TIÊU · THÁNG ${now.month}/${now.year}', style: const TextStyle(fontFamily: AppFonts.mono, fontSize: 9, color: muted))),
+            const Text('EXPENSESNAP', style: TextStyle(fontFamily: AppFonts.mono, fontSize: 9, color: muted)),
+          ]),
           const SizedBox(height: 15),
           const Divider(color: border, height: 1),
           const SizedBox(height: 17),
-
-          const Text(
-            'Đã chi tháng này',
-            style: TextStyle(
-              fontFamily: AppFonts.body,
-              fontSize: 12,
-              color: muted,
-            ),
-          ),
-
+          const Text('Tổng đã chi trong tháng', style: TextStyle(fontFamily: AppFonts.body, fontSize: 12, color: muted)),
           const SizedBox(height: 4),
-
-          const Text(
-            '— đ',
-            style: TextStyle(
-              fontFamily: AppFonts.mono,
-              fontSize: 35,
-              fontWeight: FontWeight.bold,
-              color: red,
+          FittedBox(
+            fit: BoxFit.scaleDown,
+            alignment: Alignment.centerLeft,
+            child: Text(
+              _loadingHomeStats ? 'Đang tải…' : summary == null ? 'Chưa có dữ liệu' : '${_formatMoney(summary.total)} đ',
+              style: TextStyle(fontFamily: AppFonts.mono, fontSize: summary == null ? 20 : 35, fontWeight: FontWeight.bold, color: red),
             ),
           ),
-
           const SizedBox(height: 8),
-
-          Row(
-            children: [
-              const Icon(
-                Icons.trending_down,
-                size: 15,
-                color: ink,
-              ),
-              const SizedBox(width: 5),
-              const Expanded(
-                child: Text(
-                  'Chưa có dữ liệu tháng trước',
-                  style: TextStyle(
-                    fontFamily: AppFonts.body,
-                    fontSize: 10,
-                    color: ink,
-                  ),
-                ),
-              ),
-              const SizedBox(width: 8),
-              const Text(
-                'Mục tiêu: chưa đặt',
-                style: TextStyle(
-                  fontFamily: AppFonts.mono,
-                  fontSize: 9,
-                  color: muted,
-                ),
-              ),
-            ],
-          ),
-
-          const SizedBox(height: 28),
+          Row(children: [
+            Icon(summary != null && summary.total > previous ? Icons.trending_up : Icons.trending_down, size: 15, color: ink),
+            const SizedBox(width: 5),
+            Expanded(child: Text(comparison, maxLines: 1, overflow: TextOverflow.ellipsis, style: const TextStyle(fontFamily: AppFonts.body, fontSize: 10, color: ink))),
+          ]),
+          const SizedBox(height: 25),
           const Divider(color: border, height: 1),
           const SizedBox(height: 16),
-
-          const Row(
-            children: [
-              Expanded(
-                child: Text(
-                  'Nhịp chi 7 ngày qua',
-                  style: TextStyle(
-                    fontFamily: AppFonts.body,
-                    fontSize: 12,
-                    fontWeight: FontWeight.w600,
-                    color: ink,
-                  ),
-                ),
+          Row(children: [
+            const Expanded(
+              child: Text(
+                'Chi tiêu theo thứ trong tuần',
+                maxLines: 1,
+                overflow: TextOverflow.ellipsis,
+                style: TextStyle(fontFamily: AppFonts.body, fontSize: 12, fontWeight: FontWeight.w600, color: ink),
               ),
-              Text(
-                'Chưa có dữ liệu',
-                style: TextStyle(
-                  fontFamily: AppFonts.mono,
-                  fontSize: 9,
-                  color: muted,
-                ),
+            ),
+            const SizedBox(width: 10),
+            Container(
+              constraints: const BoxConstraints(maxWidth: 142),
+              padding: const EdgeInsets.symmetric(horizontal: 7, vertical: 4),
+              decoration: BoxDecoration(
+                color: const Color(0xFFFFF0EC),
+                borderRadius: BorderRadius.circular(6),
               ),
-            ],
-          ),
-
-          const SizedBox(height: 18),
+              child: Text(
+                _weekPeakText(),
+                textAlign: TextAlign.end,
+                maxLines: 1,
+                overflow: TextOverflow.ellipsis,
+                style: const TextStyle(fontFamily: AppFonts.mono, fontSize: 8, color: red),
+              ),
+            ),
+          ]),
+          const SizedBox(height: 14),
           _buildWeekChart(),
-          const SizedBox(height: 8),
+          const SizedBox(height: 4),
         ],
       ),
     );
   }
 
+  List<(DateTime, double)> _weekChartValues() {
+    final today = DateTime.now();
+    final monday = DateTime(today.year, today.month, today.day).subtract(Duration(days: today.weekday - 1));
+    final totals = <String, double>{};
+    for (final day in _weeklySummary?.daily ?? const <DailySpending>[]) {
+      totals['${day.date.year}-${day.date.month}-${day.date.day}'] = day.amount;
+    }
+    return List.generate(7, (index) {
+      final date = monday.add(Duration(days: index));
+      return (date, totals['${date.year}-${date.month}-${date.day}'] ?? 0);
+    });
+  }
+
+  String _weekDayLabel(DateTime date) => const ['T2', 'T3', 'T4', 'T5', 'T6', 'T7', 'CN'][date.weekday - 1];
+
+  String _weekPeakText() {
+    if (_loadingHomeStats) return 'Đang tải…';
+    if (_weeklySummary == null) return 'Chưa có dữ liệu';
+    final peak = _weekChartValues().reduce((a, b) => a.$2 >= b.$2 ? a : b);
+    return peak.$2 <= 0 ? 'Chưa phát sinh chi' : 'Đỉnh ${_formatMoney(peak.$2)} đ · ${_weekDayLabel(peak.$1)}';
+  }
+
   Widget _buildWeekChart() {
+    if (_loadingHomeStats) {
+      return const SizedBox(height: 112, child: Center(child: CircularProgressIndicator(strokeWidth: 2)));
+    }
+    if (_weeklySummary == null) {
+      return const SizedBox(height: 112, child: Center(child: Text('Chưa tải được dữ liệu biểu đồ', style: TextStyle(fontSize: 11, color: muted))));
+    }
+    final values = _weekChartValues();
+    final maximum = values.fold<double>(0, (current, item) => item.$2 > current ? item.$2 : current);
+    final peakIndex = maximum <= 0 ? -1 : values.indexWhere((item) => item.$2 == maximum);
     final today = DateTime.now();
 
-    const days = [
-      'T2', 'T3', 'T4', 'T5', 'T6', 'T7', 'CN'
-    ];
-
     return SizedBox(
-      height: 100,
+      height: 116,
       child: Row(
         crossAxisAlignment: CrossAxisAlignment.end,
-        children: List.generate(7, (index) {
-          final date = today.subtract(
-            Duration(days: 6 - index),
-          );
-
-          final isToday = index == 6;
-
+        children: List.generate(values.length, (index) {
+          final (date, amount) = values[index];
+          final isToday = date.year == today.year && date.month == today.month && date.day == today.day;
+          final isPeak = index == peakIndex;
+          final barHeight = maximum <= 0 ? 4.0 : (amount / maximum * 58).clamp(4.0, 58.0).toDouble();
           return Expanded(
-            child: Column(
-              mainAxisAlignment: MainAxisAlignment.end,
-              children: [
-                Container(
-                  width: 9,
-                  height: 5,
-                  decoration: BoxDecoration(
-                    color: isToday
-                        ? red
-                        : const Color(0xFFD3D0CC),
-                    borderRadius: BorderRadius.circular(1),
-                  ),
+            child: Column(children: [
+              SizedBox(
+                height: 24,
+                child: isPeak
+                    ? FittedBox(
+                        fit: BoxFit.scaleDown,
+                        child: Text(_formatMoney(amount), style: const TextStyle(fontSize: 9, fontWeight: FontWeight.bold, color: red)),
+                      )
+                    : null,
+              ),
+              const Spacer(),
+              AnimatedContainer(
+                duration: const Duration(milliseconds: 250),
+                width: 17,
+                height: barHeight,
+                decoration: BoxDecoration(
+                  color: isPeak ? red : isToday ? const Color(0xFFE8A99B) : const Color(0xFFD3D0CC),
+                  borderRadius: const BorderRadius.vertical(top: Radius.circular(4)),
                 ),
-                const SizedBox(height: 9),
-                Text(
-                  days[date.weekday - 1],
-                  style: TextStyle(
-                    fontFamily: AppFonts.mono,
-                    fontSize: 10,
-                    color: isToday ? red : muted,
-                    fontWeight: isToday
-                        ? FontWeight.bold
-                        : FontWeight.normal,
-                  ),
-                ),
-              ],
-            ),
+              ),
+              const SizedBox(height: 6),
+              Text(_weekDayLabel(date), style: TextStyle(fontFamily: AppFonts.mono, fontSize: 10, color: isPeak || isToday ? red : muted, fontWeight: isPeak || isToday ? FontWeight.bold : FontWeight.normal)),
+              Text('${date.day}', style: const TextStyle(fontSize: 9, color: muted)),
+            ]),
           );
         }),
       ),
@@ -720,7 +738,7 @@ class _HomeScreenState extends State<HomeScreen> {
     final categoryColor = _recentCategoryColor(expense.categoryName);
 
     return InkWell(
-      onTap: _openExpenses,
+      onTap: () => _openExpenseDetail(expense),
       child: Padding(
         padding: const EdgeInsets.symmetric(horizontal: 14, vertical: 12),
         child: Row(

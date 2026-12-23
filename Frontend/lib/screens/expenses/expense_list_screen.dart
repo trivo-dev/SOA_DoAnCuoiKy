@@ -6,6 +6,7 @@ import '../../core/theme/app_theme.dart';
 import '../../models/expense.dart';
 import '../../services/api_exception.dart';
 import '../../services/expense_service.dart';
+import 'expense_detail_screen.dart';
 import '../profile/profile_screen.dart';
 import '../receipt_capture/receipt_capture_screen.dart';
 import '../statistics/statistics_screen.dart';
@@ -140,6 +141,13 @@ class _ExpenseListScreenState extends State<ExpenseListScreen> {
         builder: (_) => ExpenseFormScreen(expenseService: _service, expense: expense),
       ),
     );
+    if (changed == true && mounted) await _loadExpenses(reset: true);
+  }
+
+  Future<void> _openDetail(ExpenseEntry expense) async {
+    final changed = await Navigator.of(context).push<bool>(MaterialPageRoute(
+      builder: (_) => ExpenseDetailScreen(expense: expense, expenseService: _service),
+    ));
     if (changed == true && mounted) await _loadExpenses(reset: true);
   }
 
@@ -462,9 +470,12 @@ class _ExpenseListScreenState extends State<ExpenseListScreen> {
   Widget _buildExpenseCard(ExpenseEntry expense) => Card(
     color: AppColors.paper,
     margin: const EdgeInsets.only(bottom: 9),
-    child: Padding(
-      padding: const EdgeInsets.fromLTRB(13, 12, 8, 10),
-      child: Column(
+    child: InkWell(
+      onTap: () => _openDetail(expense),
+      borderRadius: BorderRadius.circular(12),
+      child: Padding(
+        padding: const EdgeInsets.fromLTRB(13, 12, 8, 10),
+        child: Column(
         children: [
           Row(
             children: [
@@ -566,6 +577,7 @@ class _ExpenseListScreenState extends State<ExpenseListScreen> {
             ],
           ),
         ],
+        ),
       ),
     ),
   );
