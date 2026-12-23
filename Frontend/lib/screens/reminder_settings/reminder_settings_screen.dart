@@ -24,6 +24,7 @@ class _ReminderSettingsScreenState extends State<ReminderSettingsScreen> {
     'scan_failed': 'Đọc hóa đơn thất bại',
     'expense_rejected': 'Khoản chi bị từ chối',
     'wallet_negative': 'Ví bị âm',
+    'wallet_transfer': 'Chuyển tiền',
   };
 
   late final NotificationService _service = widget.notificationService ?? NotificationService();

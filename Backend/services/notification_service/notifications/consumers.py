@@ -23,6 +23,7 @@ class NotificationConsumer(EventConsumer):
         'expense.rejected': 'on_expense_rejected',
         'expense.created': 'on_expense_created',
         'wallet.balance_negative': 'on_wallet_balance_negative',
+        'wallet.transfer_completed': 'on_wallet_transfer_completed',
         'user.deleted': 'on_user_deleted',
     }
 
@@ -90,6 +91,38 @@ class NotificationConsumer(EventConsumer):
             title=f'{wallet_name} đang bị âm',
             body=f"Số dư hiện tại là {format_vnd(data['balance'])}. Hãy nạp thêm hoặc kiểm tra lại các khoản chi.",
             data={'screen': 'wallet', 'wallet_id': data['wallet_id']},
+        )
+
+    def on_wallet_transfer_completed(self, event):
+        data = event['data']
+        transfer_id = str(data['transfer_id'])
+        sender_id = int(data['sender_user_id'])
+        recipient_id = int(data['recipient_user_id'])
+        sender_name = data.get('sender_name') or f'Người dùng {sender_id}'
+        recipient_name = data.get('recipient_name') or f'Người dùng {recipient_id}'
+        amount = format_vnd(data['amount'])
+        source_wallet = data.get('source_wallet_name') or 'ví của bạn'
+        destination_wallet = data.get('destination_wallet_name') or 'ví nhận'
+        provider = data.get('destination_provider')
+        destination = f'{destination_wallet} ({provider})' if provider else destination_wallet
+        note = data.get('note', '').strip()
+        note_text = f' Kèm lời nhắn: "{note}".' if note else ''
+
+        notify(
+            sender_id,
+            NotificationKind.WALLET_TRANSFER,
+            f'{transfer_id}:sent',
+            title='Chuyển tiền thành công',
+            body=f'Bạn đã chuyển {amount} từ ví {source_wallet} đến {recipient_name} ({destination}).{note_text}',
+            data={'screen': 'wallet', 'transfer_id': transfer_id, 'transfer_side': 'sent'},
+        )
+        notify(
+            recipient_id,
+            NotificationKind.WALLET_TRANSFER,
+            f'{transfer_id}:received',
+            title=f'Nhận tiền chuyển khoản từ {sender_name}',
+            body=f'Số tiền {amount} đã vào ví {destination}.{note_text}',
+            data={'screen': 'wallet', 'transfer_id': transfer_id, 'transfer_side': 'received'},
         )
 
     def on_expense_created(self, event):

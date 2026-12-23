@@ -1,3 +1,5 @@
+import 'dart:math';
+
 import 'package:flutter/material.dart';
 
 import '../../core/theme/app_theme.dart';
@@ -60,16 +62,11 @@ class _WalletCreationScreenState extends State<WalletCreationScreen> {
       balance: _demoConnected ? _demoBalance : balance,
       note: _noteController.text.trim(),
       connectionProvider: _demoConnected ? _selectedInstitution : '',
-      connectionIdentifier: _demoConnected ? _maskIdentifier(_institutionIdController.text) : '',
+      connectionIdentifier: _demoConnected
+          ? _institutionIdController.text.replaceAll(RegExp(r'\D'), '')
+          : '',
       isDemoConnection: _demoConnected,
     ));
-  }
-
-  String _maskIdentifier(String value) {
-    final digits = value.replaceAll(RegExp(r'\D'), '');
-    final visible = digits.length > 4 ? digits.substring(digits.length - 4) : digits;
-    final hidden = List.filled(digits.length - visible.length, '•').join();
-    return '$hidden$visible';
   }
 
   void _disconnectDemo() {
@@ -88,7 +85,7 @@ class _WalletCreationScreenState extends State<WalletCreationScreen> {
       );
       return;
     }
-    final suggestedBalance = isMomo ? 1280000 : 8450000;
+    final suggestedBalance = 1000000 + Random().nextInt(4000001);
     final confirmed = await showDialog<bool>(
       context: context,
       builder: (dialogContext) => AlertDialog(
