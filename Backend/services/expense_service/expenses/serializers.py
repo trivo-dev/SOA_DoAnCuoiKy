@@ -22,13 +22,14 @@ class CategorySerializer(serializers.ModelSerializer):
 class ExpenseSerializer(serializers.ModelSerializer):
     category_name = serializers.CharField(source='category.name', read_only=True)
     scan_job_id = serializers.IntegerField(required=False, allow_null=True)
+    client_request_id = serializers.CharField(required=False, allow_null=True, max_length=64)
 
     class Meta:
         model = Expense
         fields = [
             'id', 'wallet_id', 'category', 'category_name', 'amount', 'spent_at', 'merchant', 'note',
             'receipt_image_path', 'status', 'pending_action', 'rejection_reason', 'last_operation_error',
-            'scan_job_id', 'created_at', 'updated_at',
+            'scan_job_id', 'client_request_id', 'created_at', 'updated_at',
         ]
         read_only_fields = [
             'id', 'status', 'pending_action', 'rejection_reason', 'last_operation_error',

@@ -58,6 +58,18 @@ class ExpenseApiTests(APITestCase):
             'spent_at': date.today().isoformat(),
         })
 
+    def test_create_preserves_confirmed_transaction_date(self):
+        confirmed_date = date(2026, 12, 23)
+        response = self.client.post(
+            self.list_url,
+            {**self.data, 'spent_at': confirmed_date.isoformat()},
+            format='json',
+        )
+
+        self.assertEqual(response.status_code, status.HTTP_201_CREATED)
+        self.assertEqual(response.data['spent_at'], confirmed_date.isoformat())
+        self.assertEqual(Expense.objects.get(pk=response.data['id']).spent_at, confirmed_date)
+
     def test_filters_and_owner_isolation(self):
         expense = self.create_expense(status=Expense.Status.COMPLETED, merchant='Bakery')
         response = self.client.get(self.list_url, {'status': 'completed', 'q': 'bakery'})
@@ -83,6 +95,16 @@ class ExpenseApiTests(APITestCase):
             self.client.get(reverse('expense-scan-links'), {'scan_job_ids': '812'}).data,
             [],
         )
+
+    def test_local_ocr_save_is_idempotent_by_client_request_id(self):
+        payload = {**self.data, 'client_request_id': 'local-ocr-request-1'}
+        first = self.client.post(self.list_url, payload, format='json')
+        second = self.client.post(self.list_url, payload, format='json')
+
+        self.assertEqual(first.status_code, status.HTTP_201_CREATED)
+        self.assertEqual(second.status_code, status.HTTP_200_OK)
+        self.assertEqual(second.data['id'], first.data['id'])
+        self.assertEqual(Expense.objects.filter(user_id=USER_ID, client_request_id='local-ocr-request-1').count(), 1)
 
     def test_delete_pending_waits_for_debit_result(self):
         expense = self.create_expense(status=Expense.Status.PENDING, pending_action=Expense.PendingAction.CREATE)

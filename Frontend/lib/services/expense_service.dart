@@ -95,6 +95,7 @@ class ExpenseService {
     String note = '',
     XFile? receiptImage,
     int? scanJobId,
+    String? clientRequestId,
   }) async {
     final imagePath = receiptImage == null ? null : await _uploadImage(receiptImage);
     try {
@@ -102,6 +103,7 @@ class ExpenseService {
         ..._payload(walletId, categoryId, amount, spentAt, merchant, note),
         'receipt_image_path': ?imagePath,
         'scan_job_id': ?scanJobId,
+        'client_request_id': ?clientRequestId,
       });
       if (response.statusCode != 201 && response.statusCode != 200) throw ApiException.fromResponse(response);
       final expense = ExpenseEntry.fromJson(jsonDecode(utf8.decode(response.bodyBytes)) as Map<String, dynamic>);
@@ -220,6 +222,7 @@ class ExpenseService {
       await _storageProvider().ref(path).putData(await image.readAsBytes(), metadata);
       return path;
     } on FirebaseException catch (error) {
+      await _deleteImageQuietly(path);
       if (error.code == 'unauthorized' || error.code == 'permission-denied') {
         throw const ApiException(
           'Firebase Storage đang từ chối quyền tải ảnh. Hãy đăng rules trong Frontend/storage.rules '
