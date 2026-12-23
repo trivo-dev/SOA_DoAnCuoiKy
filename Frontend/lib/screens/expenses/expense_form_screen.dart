@@ -1,13 +1,19 @@
+import 'dart:async';
+import 'dart:io';
+import 'dart:math';
+
 import 'package:flutter/material.dart';
 import 'package:flutter/services.dart';
 import 'package:image_picker/image_picker.dart';
 
 import '../../core/theme/app_theme.dart';
 import '../../models/expense.dart';
+import '../../models/receipt_ocr_result.dart';
 import '../../models/scan_job.dart';
 import '../../services/api_exception.dart';
 import '../../services/expense_service.dart';
 import '../../services/scan_service.dart';
+import '../../services/receipt_ocr_service.dart';
 
 class ExpenseFormScreen extends StatefulWidget {
   const ExpenseFormScreen({
@@ -15,6 +21,7 @@ class ExpenseFormScreen extends StatefulWidget {
     this.expenseService,
     this.expense,
     this.scanJob,
+    this.ocrResult,
     this.initialImage,
     this.scanService,
   });
@@ -22,6 +29,7 @@ class ExpenseFormScreen extends StatefulWidget {
   final ExpenseService? expenseService;
   final ExpenseEntry? expense;
   final ScanJob? scanJob;
+  final ReceiptOcrResult? ocrResult;
   final XFile? initialImage;
   final ScanService? scanService;
 
@@ -37,18 +45,29 @@ class _ExpenseFormScreenState extends State<ExpenseFormScreen> {
   final _merchant = TextEditingController();
   final _note = TextEditingController();
   final _picker = ImagePicker();
+  final _ocrService = ReceiptOcrService();
   List<ExpenseCategory> _categories = const [];
   List<WalletChoice> _wallets = const [];
   int? _categoryId;
   int? _walletId;
   DateTime _spentAt = DateUtils.dateOnly(DateTime.now());
+  int _dateEditRevision = 0;
   XFile? _image;
+  final Set<String> _temporaryImagePaths = {};
+  ReceiptOcrResult? _ocrResult;
   bool _removeImage = false;
   bool _loading = true;
   bool _saving = false;
   String? _loadError;
+  late final String _clientRequestId = _newRequestId();
 
   bool get _isEditing => widget.expense != null;
+
+  String _newRequestId() {
+    final random = Random.secure();
+    final suffix = List.generate(24, (_) => random.nextInt(16).toRadixString(16)).join();
+    return '${DateTime.now().microsecondsSinceEpoch}-$suffix';
+  }
 
   @override
   void initState() {
@@ -66,12 +85,23 @@ class _ExpenseFormScreenState extends State<ExpenseFormScreen> {
       if (scan.totalAmount != null) _amount.text = scan.totalAmount.toString();
       _merchant.text = scan.merchant;
       _image = widget.initialImage;
+    } else if (widget.ocrResult != null) {
+      _ocrResult = widget.ocrResult;
+      _amount.text = _ocrResult!.totalAmount?.toString() ?? '';
+      _merchant.text = _ocrResult!.merchant;
+      if (_ocrResult!.transactionDate != null) {
+        _spentAt = DateUtils.dateOnly(_ocrResult!.transactionDate!);
+      }
+      _image = widget.initialImage;
     }
     _loadOptions();
   }
 
   @override
   void dispose() {
+    for (final path in _temporaryImagePaths) {
+      unawaited(_deleteTemporaryImage(path));
+    }
     _amount.dispose();
     _merchant.dispose();
     _note.dispose();
@@ -101,17 +131,49 @@ class _ExpenseFormScreenState extends State<ExpenseFormScreen> {
   Future<void> _pickImage(ImageSource source) async {
     try {
       final selected = await _picker.pickImage(source: source, maxWidth: 1600, imageQuality: 80);
-      if (selected != null && mounted) {
+      if (selected != null) {
+        _temporaryImagePaths.add(selected.path);
+        if (!mounted) return;
+        final shouldRunLocalOcr = !_isEditing && widget.ocrResult != null;
+        if (shouldRunLocalOcr) {
+          setState(() {
+            _ocrResult = null;
+            _spentAt = DateUtils.dateOnly(DateTime.now());
+          });
+        }
+        final dateEditRevision = _dateEditRevision;
+        final result = shouldRunLocalOcr ? await _ocrService.recognize(File(selected.path)) : null;
+        if (!mounted) return;
+        final previousPath = _image?.path;
         setState(() {
           _image = selected;
           _removeImage = false;
+          if (result != null) {
+            _amount.text = result.totalAmount?.toString() ?? '';
+            _merchant.text = result.merchant;
+            _ocrResult = result;
+            if (_dateEditRevision == dateEditRevision && result.transactionDate != null) {
+              _spentAt = DateUtils.dateOnly(result.transactionDate!);
+            }
+          }
         });
+        if (previousPath != null && _temporaryImagePaths.remove(previousPath)) {
+          unawaited(_deleteTemporaryImage(previousPath));
+        }
       }
     } catch (_) {
       if (mounted) {
         ScaffoldMessenger.of(context)
             .showSnackBar(const SnackBar(content: Text('Không mở được ảnh. Vui lòng thử lại.')));
       }
+    }
+  }
+
+  Future<void> _deleteTemporaryImage(String path) async {
+    try {
+      await File(path).delete();
+    } on FileSystemException {
+      // The picker may already have removed its cache file.
     }
   }
 
@@ -147,16 +209,22 @@ class _ExpenseFormScreenState extends State<ExpenseFormScreen> {
     final selected = await showDatePicker(
       context: context,
       initialDate: _spentAt,
-      firstDate: DateTime(2000),
-      lastDate: DateTime.now(),
+      firstDate: DateTime(1900),
+      lastDate: _spentAt.isAfter(DateUtils.dateOnly(DateTime.now())) ? _spentAt : DateTime.now(),
       helpText: 'Chọn ngày chi',
       cancelText: 'HỦY',
       confirmText: 'CHỌN',
     );
-    if (selected != null && mounted) setState(() => _spentAt = DateUtils.dateOnly(selected));
+    if (selected != null && mounted) {
+      setState(() {
+        _spentAt = DateUtils.dateOnly(selected);
+        _dateEditRevision++;
+      });
+    }
   }
 
   Future<void> _save() async {
+    if (_saving) return;
     if (!(_formKey.currentState?.validate() ?? false)) return;
     if (_walletId == null || _categoryId == null) {
       ScaffoldMessenger.of(context)
@@ -188,6 +256,7 @@ class _ExpenseFormScreenState extends State<ExpenseFormScreen> {
           note: _note.text,
           receiptImage: _image,
           scanJobId: widget.scanJob?.id,
+          clientRequestId: _clientRequestId,
         );
       }
       if (!_isEditing &&
@@ -255,7 +324,7 @@ class _ExpenseFormScreenState extends State<ExpenseFormScreen> {
               child: ListView(
                 padding: const EdgeInsets.fromLTRB(20, 12, 20, 32),
                 children: [
-                  if (widget.scanJob != null) ...[_buildScanNotice(), const SizedBox(height: 16)],
+                  if (widget.scanJob != null || _ocrResult != null) ...[_buildScanNotice(), const SizedBox(height: 16)],
                   TextFormField(
                     controller: _amount,
                     keyboardType: TextInputType.number,
@@ -364,11 +433,20 @@ class _ExpenseFormScreenState extends State<ExpenseFormScreen> {
     );
   }
 
-  bool _needsReview(String field) => widget.scanJob?.needsReview.contains(field) ?? false;
+  bool _needsReview(String field) {
+    final scan = widget.scanJob;
+    if (scan != null) return scan.needsReview.contains(field);
+    final result = _ocrResult;
+    if (result == null) return false;
+    if (field == 'spent_at') return result.transactionDate == null;
+    if (field == 'total_amount') return result.totalAmount == null;
+    if (field == 'merchant') return result.merchant.isEmpty;
+    return false;
+  }
 
   Widget _buildScanNotice() {
-    final scan = widget.scanJob!;
-    final failed = !scan.isCompleted;
+    final scan = widget.scanJob;
+    final failed = scan != null && !scan.isCompleted || _ocrResult?.hasAnyResult == false;
     final fields = <String>[
       if (_needsReview('total_amount')) 'Số tiền',
       if (_needsReview('spent_at')) 'Ngày chi',
@@ -390,10 +468,10 @@ class _ExpenseFormScreenState extends State<ExpenseFormScreen> {
           Expanded(
             child: Text(
               failed
-                  ? 'OCR chưa đọc được hóa đơn. Ảnh đã được đính kèm; hãy nhập thông tin thủ công.'
+                  ? 'OCR chưa nhận diện được thông tin. Ảnh vẫn ở trên thiết bị; hãy nhập thủ công hoặc chọn ảnh khác.'
                   : fields.isEmpty
-                  ? 'Đã điền từ OCR. Vui lòng kiểm tra trước khi lưu.'
-                  : 'Hãy kiểm tra các trường OCR đọc chưa chắc: ${fields.join(', ')}.',
+                  ? 'Đã đọc hóa đơn trên thiết bị. Ảnh chưa được tải lên; vui lòng kiểm tra trước khi lưu.'
+                  : 'OCR chạy trên thiết bị. Hãy kiểm tra các trường cần nhập: ${fields.join(', ')}.',
               style: const TextStyle(fontSize: 13, height: 1.4),
             ),
           ),

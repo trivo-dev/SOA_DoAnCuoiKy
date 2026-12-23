@@ -82,8 +82,11 @@ class ExpenseViewSet(viewsets.ModelViewSet):
         serializer = self.get_serializer(data=request.data)
         serializer.is_valid(raise_exception=True)
         scan_job_id = serializer.validated_data.get('scan_job_id')
-        if scan_job_id is not None:
-            existing = Expense.objects.filter(user_id=request.user.id, scan_job_id=scan_job_id).first()
+        client_request_id = serializer.validated_data.get('client_request_id')
+        if scan_job_id is not None or client_request_id is not None:
+            existing = Expense.objects.filter(user_id=request.user.id).filter(
+                Q(scan_job_id=scan_job_id) if scan_job_id is not None else Q(client_request_id=client_request_id)
+            ).first()
             if existing:
                 return Response(self.get_serializer(existing).data, status=status.HTTP_200_OK)
 
@@ -91,9 +94,11 @@ class ExpenseViewSet(viewsets.ModelViewSet):
             self.perform_create(serializer)
         except IntegrityError:
             # The unique constraint closes the race between simultaneous retries.
-            if scan_job_id is None:
+            if scan_job_id is None and client_request_id is None:
                 raise
-            existing = Expense.objects.filter(user_id=request.user.id, scan_job_id=scan_job_id).first()
+            existing = Expense.objects.filter(user_id=request.user.id).filter(
+                Q(scan_job_id=scan_job_id) if scan_job_id is not None else Q(client_request_id=client_request_id)
+            ).first()
             if existing is None:
                 raise
             return Response(self.get_serializer(existing).data, status=status.HTTP_200_OK)
@@ -184,6 +189,7 @@ class ExpenseViewSet(viewsets.ModelViewSet):
                     note=values.get('note', ''),
                     receipt_image_path=values.get('receipt_image_path', ''),
                     scan_job_id=source_scan_job_id,
+                    client_request_id=values.get('client_request_id'),
                     status=Expense.Status.PENDING,
                     pending_action=Expense.PendingAction.CREATE,
                 )

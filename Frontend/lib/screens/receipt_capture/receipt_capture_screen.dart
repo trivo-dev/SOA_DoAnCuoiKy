@@ -6,15 +6,13 @@ import 'package:image_picker/image_picker.dart';
 
 import '../../core/theme/app_theme.dart';
 import '../../models/receipt.dart';
-import '../../models/scan_job.dart';
 import '../../services/api_exception.dart';
 import '../../services/receipt_service.dart';
-import '../../services/scan_service.dart';
+import '../../services/receipt_ocr_service.dart';
 import '../../widgets/dashed_line.dart';
 import '../../widgets/stamp_tag.dart';
 import '../../widgets/washi_tape.dart';
 import '../profile/profile_screen.dart';
-import '../receipt_preview/receipt_preview_screen.dart';
 import '../expenses/expense_form_screen.dart';
 import 'ocr_receipt_inbox_screen.dart';
 import 'widgets/scan_frame_overlay.dart';
@@ -32,13 +30,14 @@ class ReceiptCaptureScreen extends StatefulWidget {
 class _ReceiptCaptureScreenState extends State<ReceiptCaptureScreen> with WidgetsBindingObserver {
   final ImagePicker _picker = ImagePicker();
   late final ReceiptService _receiptService = widget.receiptService ?? ReceiptService();
-  final ScanService _scanService = ScanService();
+  final ReceiptOcrService _ocrService = ReceiptOcrService();
 
   List<CameraDescription> _cameras = [];
   CameraController? _controller;
   int _cameraIndex = 0;
   bool _isInitializing = true;
   bool _isTakingPicture = false;
+  bool _isReadingOcr = false;
   bool _flashOn = false;
   double _zoom = 1;
   String? _cameraError;
@@ -194,40 +193,32 @@ class _ReceiptCaptureScreenState extends State<ReceiptCaptureScreen> with Widget
 
   Future<void> _openPreview(XFile image) async {
     try {
-      final result = await Navigator.of(context).push<ReceiptScanCapture>(
-        MaterialPageRoute(
-          builder: (_) => ReceiptPreviewScreen(
-            image: image,
-            receiptService: _receiptService,
-            scanService: _scanService,
-            ticketNumber: _receipts.length + 1,
-          ),
-        ),
-      );
-      if (result == null || !mounted) return;
-      setState(() => _receipts = [result.receipt, ..._receipts]);
-      final scanSucceeded = result.scanJob.isCompleted;
-      if (!scanSucceeded) _showMessage('Đã lưu ảnh, nhưng OCR chưa đọc được. Bạn có thể nhập tay.');
+      setState(() => _isReadingOcr = true);
+      final ocr = await _ocrService.recognize(File(image.path));
+      if (!mounted) return;
+      if (!ocr.hasAnyResult) _showMessage('OCR chưa nhận diện được. Bạn có thể nhập thông tin thủ công.');
       final saved = await Navigator.of(context).push<bool>(
         MaterialPageRoute(
-          builder: (_) =>
-              ExpenseFormScreen(scanJob: result.scanJob, initialImage: result.image, scanService: _scanService),
+          builder: (_) => ExpenseFormScreen(initialImage: image, ocrResult: ocr),
         ),
       );
       if (!mounted) return;
-      if (saved == true) _showMessage('Đã gửi khoản chi từ hóa đơn đã quét.');
+      if (saved == true) {
+        _showMessage('Đã gửi khoản chi từ hóa đơn đã quét.');
+        await _loadReceipts();
+      }
     } finally {
+      if (mounted) setState(() => _isReadingOcr = false);
       await _deleteTemporaryImage(image);
     }
   }
 
   Future<void> _deleteTemporaryImage(XFile image) async {
-    final temporaryRoot = '${Directory.systemTemp.absolute.path}${Platform.pathSeparator}';
-    final imagePath = File(image.path).absolute.path;
-    if (!imagePath.startsWith(temporaryRoot)) return;
-
     try {
-      await File(imagePath).delete();
+      // Camera and image_picker return app-owned temporary copies. Never pass
+      // a gallery URI or an original path here; this method only receives XFiles
+      // returned by those plugins.
+      await File(image.path).delete();
     } on FileSystemException {
       // The temporary file may already have been removed by the platform.
     }
@@ -470,7 +461,7 @@ class _ReceiptCaptureScreenState extends State<ReceiptCaptureScreen> with Widget
   }
 
   Widget _buildControlDock() {
-    final canShoot = _controller != null && !_isTakingPicture;
+    final canShoot = _controller != null && !_isTakingPicture && !_isReadingOcr;
     final latestImage = _receipts.isEmpty ? null : _receipts.first.imageUrl;
 
     return Container(
@@ -489,7 +480,7 @@ class _ReceiptCaptureScreenState extends State<ReceiptCaptureScreen> with Widget
             children: [
               _DockAction(
                 label: 'Thư viện',
-                onTap: _pickFromGallery,
+                onTap: _isReadingOcr ? null : _pickFromGallery,
                 child: Stack(
                   clipBehavior: Clip.none,
                   alignment: Alignment.topCenter,
