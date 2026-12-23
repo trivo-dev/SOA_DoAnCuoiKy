@@ -21,7 +21,9 @@ import '../profile/profile_screen.dart';
 import '../statistics/statistics_screen.dart';
 
 class HomeScreen extends StatefulWidget {
-  const HomeScreen({super.key});
+  const HomeScreen({super.key, this.initialSelectedIndex = 0});
+
+  final int initialSelectedIndex;
 
   @override
   State<HomeScreen> createState() => _HomeScreenState();
@@ -60,6 +62,7 @@ class _HomeScreenState extends State<HomeScreen> {
   @override
   void initState() {
     super.initState();
+    _selectedIndex = widget.initialSelectedIndex;
     _loadRecentExpenses();
     _loadHomeStats();
     // Chỉ tới được màn hình này khi đã đăng nhập, nên đây là lúc đăng ký nhận thông báo đẩy

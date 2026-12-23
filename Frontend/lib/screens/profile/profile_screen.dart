@@ -8,6 +8,7 @@ import 'security_screen.dart';
 import '../login/login_screen.dart';
 import '../receipt_capture/receipt_capture_screen.dart';
 import '../expenses/expense_list_screen.dart';
+import '../home/home_screen.dart';
 import '../reminder_settings/reminder_settings_screen.dart';
 import '../wallet/wallet_screen.dart';
 
@@ -466,7 +467,11 @@ class _ProfileScreenState extends State<ProfileScreen> {
               ),
             ),
             _cameraNav(),
-            _navItem(Icons.bar_chart_outlined, 'Thống kê', _comingSoon),
+            _navItem(
+              Icons.bar_chart_outlined,
+              'Thống kê',
+              _openStatisticsTab,
+            ),
             _navItem(Icons.person, 'Cá nhân', () {}, selected: true),
           ],
         ),
@@ -495,6 +500,16 @@ class _ProfileScreenState extends State<ProfileScreen> {
             ),
           ],
         ),
+      ),
+    );
+  }
+
+  void _openStatisticsTab() {
+    final navigator = Navigator.of(context);
+    navigator.popUntil((route) => route.isFirst);
+    navigator.pushReplacement(
+      MaterialPageRoute<void>(
+        builder: (_) => const HomeScreen(initialSelectedIndex: 3),
       ),
     );
   }
