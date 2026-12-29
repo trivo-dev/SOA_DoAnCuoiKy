@@ -40,6 +40,7 @@ GATEWAY_ROUTES = [
     ('api/incomes/', 'wallet-service'),
     ('api/transfers/', 'wallet-service'),
     ('api/scans/', 'scan-service'),
+    ('api/chat/', 'rag-service'),
     ('api/notifications/', 'notification-service'),
     ('api/devices/', 'notification-service'),
     ('api/reminder-settings/', 'notification-service'),
