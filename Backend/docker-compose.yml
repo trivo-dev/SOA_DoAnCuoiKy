@@ -48,7 +48,7 @@ services:
       POSTGRES_USER: expensesnap
       POSTGRES_PASSWORD: ${POSTGRES_PASSWORD:-expensesnap}
       # Có sẵn database cho cả các service nhóm đang làm, để không phải xóa volume khi thêm service
-      SERVICE_DATABASES: registry auth receipt expense report wallet scan notification
+      SERVICE_DATABASES: registry auth receipt expense report wallet scan notification rag
     volumes:
       - postgres-data:/var/lib/postgresql/data
       - ./docker/init-databases.sh:/docker-entrypoint-initdb.d/init-databases.sh:ro
@@ -329,6 +329,22 @@ services:
       - *firebase-key
     depends_on:
       notification-service: {condition: service_healthy}
+
+  # Sửa tài liệu trong knowledge/ thì chạy: docker compose exec rag-service python manage.py ingest_documents
+  rag-service:
+    <<: *web
+    working_dir: /app/services/rag_service
+    environment:
+      <<: *backend-env
+      PORT: 8008
+      RAG_SERVICE_PORT: 8008
+      SERVICE_HOST: rag-service
+      DATABASE_URL: postgres://expensesnap:${POSTGRES_PASSWORD:-expensesnap}@postgres:5432/rag
+    volumes:
+      - ./services/rag_service/knowledge:/app/services/rag_service/knowledge:ro
+    depends_on:
+      postgres: {condition: service_healthy}
+      registry-service: {condition: service_healthy}
 
 volumes:
   postgres-data:
