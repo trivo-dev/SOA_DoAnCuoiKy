@@ -11,7 +11,7 @@ import '../../services/api_exception.dart';
 import '../../services/expense_service.dart';
 import '../../services/report_service.dart';
 import '../../services/push_service.dart';
-import '../../widgets/snapie_avatar.dart';
+import '../../widgets/chibi_ai_mascot.dart';
 import '../../widgets/notification_bell.dart';
 import '../chat/chat_screen.dart';
 import '../notifications/notification_navigator.dart';
@@ -277,11 +277,7 @@ class _HomeScreenState extends State<HomeScreen> {
         foregroundColor: red,
         elevation: 4,
         shape: const CircleBorder(side: BorderSide(color: Color(0xFFE8B8AD))),
-        // ModelViewer is a WebView/platform view and can otherwise consume
-        // the tap before FloatingActionButton receives its onPressed event.
-        child: const IgnorePointer(
-          child: SnapieAvatar(size: 46),
-        ),
+        child: const ChibiAiMascot(),
       ),
       bottomNavigationBar: _buildBottomNavigation(),
     );

@@ -1,12 +1,9 @@
-import 'dart:async';
-
 import 'package:flutter/material.dart';
 
 import '../../core/theme/app_theme.dart';
 import '../../models/chat_response.dart';
 import '../../services/api_exception.dart';
 import '../../services/chat_service.dart';
-import '../../widgets/snapie_avatar.dart';
 
 class ChatScreen extends StatefulWidget {
   const ChatScreen({super.key, this.chatService});
@@ -25,22 +22,11 @@ class _ChatScreenState extends State<ChatScreen> {
   final _scrollController = ScrollController();
   final List<_ChatItem> _messages = [];
   bool _sending = false;
-  SnapieState _snapieState = SnapieState.wave;
-  Timer? _waveTimer;
-
-  @override
-  void initState() {
-    super.initState();
-    _waveTimer = Timer(const Duration(milliseconds: 1700), () {
-      if (mounted) setState(() => _snapieState = SnapieState.idle);
-    });
-  }
 
   @override
   void dispose() {
     _inputController.dispose();
     _scrollController.dispose();
-    _waveTimer?.cancel();
     super.dispose();
   }
 
@@ -53,23 +39,16 @@ class _ChatScreenState extends State<ChatScreen> {
     setState(() {
       _messages.add(_ChatItem.user(question));
       _sending = true;
-      _snapieState = SnapieState.thinking;
     });
     _scrollToBottom();
 
     try {
       final response = await _service.ask(question);
       if (!mounted) return;
-      setState(() {
-        _messages.add(_ChatItem.answer(response));
-        _snapieState = _stateForAnswer(response.answer);
-      });
+      setState(() => _messages.add(_ChatItem.answer(response)));
     } on ApiException catch (error) {
       if (!mounted) return;
-      setState(() {
-        _messages.add(_ChatItem.failure(question, error.message));
-        _snapieState = SnapieState.concerned;
-      });
+      setState(() => _messages.add(_ChatItem.failure(question, error.message)));
     } catch (_) {
       if (!mounted) return;
       setState(
@@ -77,28 +56,10 @@ class _ChatScreenState extends State<ChatScreen> {
       );
     } finally {
       if (mounted) {
-        setState(() {
-          _sending = false;
-          if (_snapieState == SnapieState.thinking) _snapieState = SnapieState.idle;
-        });
+        setState(() => _sending = false);
         _scrollToBottom();
       }
     }
-  }
-
-  SnapieState _stateForAnswer(String answer) {
-    final normalized = answer.toLowerCase();
-    if (normalized.contains('vượt ngân sách') ||
-        normalized.contains('vượt hạn mức') ||
-        normalized.contains('quá ngân sách')) {
-      return SnapieState.concerned;
-    }
-    if (normalized.contains('mục tiêu tiết kiệm') ||
-        normalized.contains('hoàn thành mục tiêu') ||
-        normalized.contains('đã đạt mục tiêu')) {
-      return SnapieState.happy;
-    }
-    return SnapieState.speaking;
   }
 
   void _retry(String question) {
@@ -126,15 +87,7 @@ class _ChatScreenState extends State<ChatScreen> {
   @override
   Widget build(BuildContext context) {
     return Scaffold(
-      appBar: AppBar(
-        title: Row(
-          children: [
-            SnapieAvatar(size: 34, state: _snapieState),
-            const SizedBox(width: 9),
-            const Text('Snapie'),
-          ],
-        ),
-      ),
+      appBar: AppBar(title: const Text('Trợ lý ExpenseSnap')),
       body: Column(
         children: [
           Expanded(child: _messages.isEmpty ? _buildWelcome() : _buildMessages()),
@@ -155,14 +108,12 @@ class _ChatScreenState extends State<ChatScreen> {
             borderRadius: BorderRadius.circular(14),
             border: Border.all(color: AppColors.cardBorder),
           ),
-          child: Column(
+          child: const Column(
             crossAxisAlignment: CrossAxisAlignment.start,
             children: [
-              SnapieAvatar(size: 82, state: SnapieState.wave),
-              const SizedBox(height: 12),
               Icon(Icons.auto_awesome_outlined, color: AppColors.primary, size: 25),
               SizedBox(height: 12),
-              Text('Snapie có thể giúp gì?', style: TextStyle(fontSize: 17, fontWeight: FontWeight.w700)),
+              Text('Mình có thể giúp gì?', style: TextStyle(fontSize: 17, fontWeight: FontWeight.w700)),
               SizedBox(height: 5),
               Text(
                 'Hỏi về cách dùng ExpenseSnap hoặc kiến thức quản lý chi tiêu. '
