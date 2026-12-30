@@ -11,7 +11,9 @@ import '../../services/api_exception.dart';
 import '../../services/expense_service.dart';
 import '../../services/report_service.dart';
 import '../../services/push_service.dart';
+import '../../widgets/chibi_ai_mascot.dart';
 import '../../widgets/notification_bell.dart';
+import '../chat/chat_screen.dart';
 import '../notifications/notification_navigator.dart';
 import '../expenses/expense_detail_screen.dart';
 import '../expenses/expense_form_screen.dart';
@@ -89,6 +91,12 @@ class _HomeScreenState extends State<HomeScreen> {
       MaterialPageRoute(
         builder: (_) => const ProfileScreen(),
       ),
+    );
+  }
+
+  void _openChat() {
+    Navigator.of(context).push(
+      MaterialPageRoute(builder: (_) => const ChatScreen()),
     );
   }
 
@@ -260,6 +268,16 @@ class _HomeScreenState extends State<HomeScreen> {
             ),
           ],
         ),
+      ),
+      floatingActionButton: FloatingActionButton(
+        heroTag: 'home-chat-assistant',
+        tooltip: 'Hỏi trợ lý AI',
+        onPressed: _openChat,
+        backgroundColor: Colors.white,
+        foregroundColor: red,
+        elevation: 4,
+        shape: const CircleBorder(side: BorderSide(color: Color(0xFFE8B8AD))),
+        child: const ChibiAiMascot(),
       ),
       bottomNavigationBar: _buildBottomNavigation(),
     );
