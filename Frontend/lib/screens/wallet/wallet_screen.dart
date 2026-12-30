@@ -157,6 +157,7 @@ class _WalletScreenState extends State<WalletScreen> {
               TextField(
                 controller: amountController,
                 keyboardType: TextInputType.number,
+                inputFormatters: [ThousandsSeparatorInputFormatter()],
                 decoration: const InputDecoration(labelText: 'Số tiền (VND)'),
               ),
               TextField(
@@ -166,11 +167,18 @@ class _WalletScreenState extends State<WalletScreen> {
             ],
           ),
           actions: [
-            TextButton(onPressed: () => Navigator.pop(dialogContext), child: const Text('Hủy')),
+            TextButton(
+              onPressed: () {
+                FocusScope.of(dialogContext).unfocus();
+                Navigator.pop(dialogContext);
+              },
+              child: const Text('Hủy'),
+            ),
             FilledButton(
               onPressed: () {
                 final amount = int.tryParse(amountController.text.replaceAll(RegExp(r'[^0-9]'), ''));
                 if (amount == null || amount <= 0) return;
+                FocusScope.of(dialogContext).unfocus();
                 Navigator.pop(dialogContext, (walletId: selectedId, amount: amount, note: noteController.text.trim()));
               },
               child: const Text('Lưu'),
@@ -179,6 +187,8 @@ class _WalletScreenState extends State<WalletScreen> {
         ),
       ),
     );
+    // Wait for the dialog reverse animation to unmount its TextFields before disposing their controllers.
+    await Future<void>.delayed(const Duration(milliseconds: 300));
     amountController.dispose();
     noteController.dispose();
     if (data == null || !mounted) return;
@@ -590,7 +600,16 @@ class _WalletScreenState extends State<WalletScreen> {
                   Expanded(child: action(Icons.swap_horiz, 'Chuyển tiền', wallets.isNotEmpty, transferMoney)),
                 ],
               ),
-              const SizedBox(height: 22),
+              const SizedBox(height: 8),
+              SizedBox(
+                width: double.infinity,
+                child: OutlinedButton.icon(
+                  onPressed: wallets.isEmpty ? null : addIncome,
+                  icon: const Icon(Icons.add_card, size: 18),
+                  label: const Text('Ghi khoản thu'),
+                ),
+              ),
+              const SizedBox(height: 18),
               if (wallets.isEmpty)
                 Container(
                   padding: const EdgeInsets.all(24),
