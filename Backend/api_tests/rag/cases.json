@@ -1,0 +1,260 @@
+[
+  {
+    "id": "RAG-01",
+    "topic": "Quản lý chi tiêu cá nhân",
+    "question": "Sau mỗi lần chi tiền, tôi cần ghi gì vào nhật ký chi tiêu để cuối tuần dễ đối chiếu?",
+    "expected": "Ghi ngày, số tiền, mục đích, danh mục và cách trả. Đối chiếu với hóa đơn hoặc sao kê.",
+    "keywords": [
+      "ngày",
+      "số tiền",
+      "mục đích|nội dung",
+      "danh mục|nhóm chi",
+      "thanh toán|trả tiền",
+      "hóa đơn|sao kê"
+    ],
+    "source": "01_quan_ly_tai_chinh/nhat_ky_chi_tieu.md"
+  },
+  {
+    "id": "RAG-02",
+    "topic": "Quản lý chi tiêu cá nhân",
+    "question": "Phân biệt chi thiết yếu và chi theo mong muốn thế nào khi cần giảm chi?",
+    "expected": "Nhu cầu cơ bản cần được đáp ứng. Chi theo mong muốn có thể hoãn hoặc cắt giảm trước.",
+    "keywords": [
+      "thiết yếu|cơ bản",
+      "mong muốn|tùy chọn",
+      "hoãn|trì hoãn|cắt giảm|bỏ"
+    ],
+    "source": "01_quan_ly_tai_chinh/nhu_cau_va_mong_muon.md"
+  },
+  {
+    "id": "RAG-03",
+    "topic": "Quản lý chi tiêu cá nhân",
+    "question": "Đầu kỳ ví có 500.000 đ, nhận 300.000 đ, chi 250.000 đ nhưng đếm được 530.000 đ. Đối chiếu sổ chi tiêu thế nào?",
+    "expected": "Dự kiến còn 550.000 đ, thực tế thiếu 20.000 đ. Dò lại phí, ghi trùng hoặc bỏ sót.",
+    "keywords": [
+      "550000",
+      "20000",
+      "phí|trùng|sót"
+    ],
+    "source": "01_quan_ly_tai_chinh/doi_chieu_so_chi.md"
+  },
+  {
+    "id": "RAG-04",
+    "topic": "Quản lý chi tiêu cá nhân",
+    "question": "Theo 50/30/20, với thu nhập thực nhận 10.000.000 đ mỗi tháng thì chia tiền thế nào?",
+    "expected": "Dành 5 triệu cho thiết yếu, 3 triệu cho mong muốn và 2 triệu cho tiết kiệm hoặc trả nợ.",
+    "keywords": [
+      "5000000|5 triệu",
+      "3000000|3 triệu",
+      "2000000|2 triệu",
+      "thiết yếu|nhu cầu",
+      "mong muốn",
+      "tiết kiệm"
+    ],
+    "source": "01_quan_ly_tai_chinh/50_30_20.md"
+  },
+  {
+    "id": "RAG-05",
+    "topic": "Lập ngân sách và hạn mức chi tiêu",
+    "question": "Lập ngân sách tháng với thu nhập thực nhận 9 triệu, chi thiết yếu 6 triệu và để dành 1 triệu. Còn bao nhiêu chi linh hoạt nếu không có nghĩa vụ khác?",
+    "expected": "Trừ chi phí thiết yếu và tiết kiệm khỏi thu nhập, còn 2 triệu đồng chi linh hoạt.",
+    "keywords": [
+      "2 triệu|2000000",
+      "linh hoạt",
+      "trừ|9 triệu|9000000"
+    ],
+    "source": "02_phan_tich_chi_tieu/ngan_sach_thang.md"
+  },
+  {
+    "id": "RAG-06",
+    "topic": "Lập ngân sách và hạn mức chi tiêu",
+    "question": "Hạn mức ăn uống 2.000.000 đ, đã chi 1.500.000 đ. Tôi còn bao nhiêu và đã dùng bao nhiêu phần trăm hạn mức?",
+    "expected": "Còn 500.000 đ và đã dùng 75% hạn mức ăn uống.",
+    "keywords": [
+      "500000|500 nghìn",
+      "75%|75 phần trăm",
+      "còn"
+    ],
+    "source": "02_phan_tich_chi_tieu/han_muc_danh_muc.md"
+  },
+  {
+    "id": "RAG-07",
+    "topic": "Lập ngân sách và hạn mức chi tiêu",
+    "question": "Chi giải trí 850.000 đ so với hạn mức 700.000 đ là vượt ngân sách bao nhiêu và nên xử lý ra sao?",
+    "expected": "Vượt 150.000 đ. Kiểm tra ghi trùng hoặc sai danh mục rồi hoãn bớt khoản tùy chọn để cân đối.",
+    "keywords": [
+      "150000|150 nghìn",
+      "trùng|đối chiếu|kiểm tra",
+      "hoãn|giảm|cắt"
+    ],
+    "source": "02_phan_tich_chi_tieu/vuot_ngan_sach.md"
+  },
+  {
+    "id": "RAG-08",
+    "topic": "Lập ngân sách và hạn mức chi tiêu",
+    "question": "Còn 1.500.000 đ trong hạn mức tháng cho ba tuần, trong đó 300.000 đ phải đóng phí. Mỗi tuần có thể chi linh hoạt bao nhiêu?",
+    "expected": "Dành trước tiền phí, chia phần còn lại cho 3 tuần được 400.000 đ mỗi tuần.",
+    "keywords": [
+      "400000|400 nghìn",
+      "tuần",
+      "trừ|dành|phí",
+      "chia|mỗi tuần"
+    ],
+    "source": "02_phan_tich_chi_tieu/han_muc_tuan.md"
+  },
+  {
+    "id": "RAG-09",
+    "topic": "Tiết kiệm",
+    "question": "Muốn tiết kiệm 6.000.000 đ, đã có 1.500.000 đ và còn 9 tháng. Mỗi tháng cần để dành bao nhiêu nếu không tính lãi?",
+    "expected": "Phần còn thiếu 4.500.000 đ chia cho 9 tháng, mỗi tháng 500.000 đ.",
+    "keywords": [
+      "500000|500 nghìn",
+      "tháng",
+      "chia|9 tháng|/ 9"
+    ],
+    "source": "03_tiet_kiem/muc_tieu_tiet_kiem.md"
+  },
+  {
+    "id": "RAG-10",
+    "topic": "Tiết kiệm",
+    "question": "Quỹ dự phòng khẩn cấp nên dùng khi xe hỏng đột xuất hay để đóng học phí đã biết trước?",
+    "expected": "Ưu tiên việc bất ngờ và cần thiết như sửa xe để đi làm. Học phí đã biết trước nên có kế hoạch riêng.",
+    "keywords": [
+      "xe",
+      "bất ngờ|đột xuất",
+      "học phí",
+      "riêng|lên kế hoạch|lập kế hoạch"
+    ],
+    "source": "03_tiet_kiem/quy_du_phong.md"
+  },
+  {
+    "id": "RAG-11",
+    "topic": "Tiết kiệm",
+    "question": "Làm sao duy trì thói quen tiết kiệm đều đặn ngay khi nhận lương mà vẫn đủ trả hóa đơn?",
+    "expected": "Kiểm tra khoản sắp đến hạn, chọn mức vừa sức và tách tiền để dành mỗi kỳ lương. Có thể tự động hóa nếu ngân hàng hỗ trợ.",
+    "keywords": [
+      "hóa đơn|đến hạn|phải trả",
+      "lương",
+      "riêng|tự động|để dành"
+    ],
+    "source": "03_tiet_kiem/thoi_quen_tiet_kiem.md"
+  },
+  {
+    "id": "RAG-12",
+    "topic": "Tiết kiệm",
+    "question": "Phí định kỳ 1.200.000 đ phải đóng sau 12 tháng. Chưa có tiền để dành thì mỗi tháng tích lũy bao nhiêu và có nên để chung với quỹ dự phòng không?",
+    "expected": "Để dành 100.000 đ mỗi tháng, tách khỏi quỹ dự phòng khẩn cấp.",
+    "keywords": [
+      "100000|100 nghìn",
+      "tháng",
+      "riêng|tách|không nên để chung",
+      "dự phòng|khẩn cấp"
+    ],
+    "source": "03_tiet_kiem/chi_phi_dinh_ky.md"
+  },
+  {
+    "id": "RAG-13",
+    "topic": "Kiến thức tài chính cơ bản",
+    "question": "Lãi kép trên 1.000.000 đ với lãi suất 5% mỗi năm, nhập lãi cuối năm thì sau hai năm có bao nhiêu nếu bỏ qua thuế và phí?",
+    "expected": "Tính lãi trên cả gốc và lãi tích lũy. Sau năm thứ hai có 1.102.500 đ.",
+    "keywords": [
+      "1102500",
+      "gốc",
+      "lãi"
+    ],
+    "source": "04_tai_chinh_co_ban/lai_kep.md"
+  },
+  {
+    "id": "RAG-14",
+    "topic": "Kiến thức tài chính cơ bản",
+    "question": "Vì sao tổng thu đủ chi cả tháng nhưng dòng tiền vẫn thiếu vào ngày trả tiền nhà trước khi lương về?",
+    "expected": "Chi đến hạn trước khi tiền vào. Nên so sánh ngày nhận lương và ngày phải trả trên lịch dòng tiền.",
+    "keywords": [
+      "tiền vào|thu nhập|lương",
+      "đến hạn|tiền ra|phải trả",
+      "lịch|thời điểm|trước"
+    ],
+    "source": "04_tai_chinh_co_ban/dong_tien.md"
+  },
+  {
+    "id": "RAG-15",
+    "topic": "Kiến thức tài chính cơ bản",
+    "question": "Hai khoản vay có cùng lãi suất thì chi phí vay có thể khác nhau vì sao?",
+    "expected": "Tiền phí có thể khác nhau. So tổng lãi và phí trên cùng tiền gốc, thời hạn và lịch trả.",
+    "keywords": [
+      "phí",
+      "lãi",
+      "gốc|số tiền vay",
+      "thời hạn|kỳ hạn",
+      "lịch trả|lịch thanh toán"
+    ],
+    "source": "04_tai_chinh_co_ban/chi_phi_vay.md"
+  },
+  {
+    "id": "RAG-16",
+    "topic": "Kiến thức tài chính cơ bản",
+    "question": "Dư nợ thẻ tín dụng 2.000.000 đ, đã trả 300.000 đ. Nếu chưa có lãi, phí hay giao dịch mới thì còn nợ bao nhiêu?",
+    "expected": "Còn nợ 1.700.000 đ sau khi trừ khoản đã trả, chưa tính lãi, phí hay phát sinh mới.",
+    "keywords": [
+      "1700000|1,7 triệu|1.7 triệu",
+      "nợ|còn"
+    ],
+    "source": "04_tai_chinh_co_ban/du_no_the.md"
+  },
+  {
+    "id": "RAG-17",
+    "topic": "Hướng dẫn sử dụng ExpenseSnap",
+    "question": "Quét hóa đơn bằng OCR trong ExpenseSnap rồi thoát trước khi bấm Lưu khoản chi thì ảnh có tải lên và khoản chi có được tạo không?",
+    "expected": "Quét mới xử lý trên thiết bị. Thoát trước khi lưu sẽ không tải ảnh lên Firebase và không tạo khoản chi.",
+    "keywords": [
+      "thiết bị|cục bộ|điện thoại",
+      "lưu",
+      "không tạo|không được tạo|chưa tạo|không phát sinh",
+      "tải|upload"
+    ],
+    "source": "05_huong_dan_expensesnap/quet_hoa_don.md"
+  },
+  {
+    "id": "RAG-18",
+    "topic": "Hướng dẫn sử dụng ExpenseSnap",
+    "question": "Không có ảnh hóa đơn thì thêm khoản chi thủ công trong ExpenseSnap thế nào?",
+    "expected": "Vào Giao dịch, chọn Thêm khoản chi, nhập số tiền, danh mục, ví, kiểm tra ngày rồi Lưu khoản chi. Ảnh không bắt buộc.",
+    "keywords": [
+      "giao dịch",
+      "thêm khoản chi",
+      "số tiền",
+      "danh mục",
+      "ví",
+      "ngày",
+      "lưu"
+    ],
+    "source": "05_huong_dan_expensesnap/them_khoan_chi.md"
+  },
+  {
+    "id": "RAG-19",
+    "topic": "Hướng dẫn sử dụng ExpenseSnap",
+    "question": "Trong ExpenseSnap, muốn tìm khoản chi theo tên cửa hàng hoặc ghi chú và chỉ xem giao dịch đã ghi nhận thì làm thế nào?",
+    "expected": "Mở Giao dịch, dùng ô tìm kiếm theo cửa hàng hoặc ghi chú, chọn Đã ghi nhận.",
+    "keywords": [
+      "giao dịch",
+      "tìm",
+      "cửa hàng",
+      "ghi chú",
+      "đã ghi nhận"
+    ],
+    "source": "05_huong_dan_expensesnap/tim_khoan_chi.md"
+  },
+  {
+    "id": "RAG-20",
+    "topic": "Hướng dẫn sử dụng ExpenseSnap",
+    "question": "Vì sao thêm khoản chi bị từ chối khi ví không đủ tiền và số dư có bị trừ không?",
+    "expected": "Ví từ chối nếu không đủ số dư, số dư giữ nguyên. Chọn ví đủ tiền hoặc ghi nhận khoản thu thực có.",
+    "keywords": [
+      "không đủ|thiếu",
+      "từ chối",
+      "không thay đổi|giữ nguyên|không bị trừ",
+      "ví khác|khoản thu"
+    ],
+    "source": "05_huong_dan_expensesnap/quan_ly_vi.md"
+  }
+]

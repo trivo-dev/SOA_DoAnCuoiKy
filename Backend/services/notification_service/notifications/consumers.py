@@ -45,8 +45,8 @@ class NotificationConsumer(EventConsumer):
         details = []
         if data.get('merchant'):
             details.append(data['merchant'])
-        if data.get('total') is not None:
-            details.append(format_vnd(data['total']))
+        if data.get('total_amount') is not None:
+            details.append(format_vnd(data['total_amount']))
         summary = f"{' · '.join(details)}. " if details else ''
         notify(
             event['user_id'],
