@@ -258,18 +258,20 @@ class ConsumerTests(TestCase):
                 self.assertEqual(notification.data['screen'], screen)
                 push.assert_called_once_with(notification)
 
-    def test_same_fact_is_not_notified_twice(self, push):
+    def test_duplicate_event_is_deduped_but_new_budget_crossing_is_notified(self, push):
         data = {'budget_id': 3, 'month': '2026-12', 'threshold': 80, 'spent': 1, 'limit': 2}
 
         envelope = self.deliver('budget.threshold_reached', data)
         self.deliver(None, None, envelope=envelope)  # RabbitMQ gửi lại cùng sự kiện
-        self.deliver('budget.threshold_reached', {**data, 'spent': 2})  # sự kiện khác, cùng sự việc
         self.assertEqual(push.call_count, 1)
+
+        self.deliver('budget.threshold_reached', {**data, 'spent': 2})  # lần vượt mốc mới
+        self.assertEqual(push.call_count, 2)
 
         self.deliver('budget.threshold_reached', {**data, 'threshold': 100})
         self.deliver('budget.threshold_reached', {**data, 'month': '2027-01'})
         self.deliver('budget.threshold_reached', data, user_id=OTHER_USER_ID)
-        self.assertEqual(Notification.objects.count(), 4)
+        self.assertEqual(Notification.objects.count(), 5)
 
     def test_negative_wallet_is_notified_once_per_day(self, _push):
         data = {'wallet_id': 4, 'balance': -1}

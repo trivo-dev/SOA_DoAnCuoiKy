@@ -11,6 +11,7 @@ import '../expenses/expense_list_screen.dart';
 import '../home/home_screen.dart';
 import '../reminder_settings/reminder_settings_screen.dart';
 import '../wallet/wallet_screen.dart';
+import '../budget/budget_screen.dart';
 
 class ProfileScreen extends StatefulWidget {
   const ProfileScreen({super.key});
@@ -49,6 +50,10 @@ class _ProfileScreenState extends State<ProfileScreen> {
 
   void _openWallets() {
     Navigator.of(context).push(MaterialPageRoute<void>(builder: (_) => const WalletScreen()));
+  }
+
+  void _openBudget() {
+    Navigator.of(context).push(MaterialPageRoute<void>(builder: (_) => const BudgetScreen()));
   }
 
   void _comingSoon() {
@@ -361,7 +366,7 @@ class _ProfileScreenState extends State<ProfileScreen> {
             'Xuất dữ liệu hóa đơn',
             subtitle: 'Định dạng bảng tính Excel / CSV',
           ),
-          _settingItem(Icons.category_outlined, 'Đổi hạn mức chi tiêu'),
+          _settingItem(Icons.category_outlined, 'Đổi hạn mức chi tiêu', onTap: _openBudget),
           _settingItem(Icons.lock_outline, 'Đổi mật khẩu', onTap: _openSecurity),
           _settingItem(Icons.help_outline, 'Trợ giúp & Phản hồi'),
           _settingItem(Icons.logout, 'Đăng xuất', isLogout: true),

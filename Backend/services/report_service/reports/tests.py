@@ -78,8 +78,25 @@ class ReportAggregationTests(TestCase):
             'expense.updated', 5, '1100', occurred_at='2026-12-18T10:00:00+07:00', day='2026-12-17',
         ))
 
-        self.assertEqual(set(BudgetAlertSent.objects.values_list('threshold', flat=True)), {80, 100})
-        self.assertEqual(OutboxEvent.objects.filter(event_type='budget.threshold_reached').count(), 2)
+        self.assertEqual(set(BudgetAlertSent.objects.values_list('threshold', flat=True)), {50, 80, 90})
+        self.assertEqual(OutboxEvent.objects.filter(event_type='budget.threshold_reached').count(), 3)
+
+    def test_budget_realerts_after_spending_falls_below_and_crosses_again(self):
+        Budget.objects.create(
+            user_id=73, month=date(2026, 12, 1), category_id='', category_name='',
+            limit_amount=Decimal('1000'),
+        )
+        update_contribution(make_event('expense.confirmed', 51, '950'))
+        update_contribution(
+            make_event('expense.deleted', 51, '0', occurred_at='2026-12-18T10:00:00+07:00'),
+            deleted=True,
+        )
+        self.assertFalse(BudgetAlertSent.objects.exists())
+
+        update_contribution(make_event('expense.confirmed', 52, '950', occurred_at='2026-12-19T10:00:00+07:00'))
+
+        self.assertEqual(set(BudgetAlertSent.objects.values_list('threshold', flat=True)), {50, 80, 90})
+        self.assertEqual(OutboxEvent.objects.filter(event_type='budget.threshold_reached').count(), 6)
 
     def test_summary_does_not_leak_other_users(self):
         update_contribution(make_event('expense.confirmed', 6, '25', user_id=73))

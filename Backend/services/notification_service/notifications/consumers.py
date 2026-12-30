@@ -34,7 +34,7 @@ class NotificationConsumer(EventConsumer):
         notify(
             event['user_id'],
             NotificationKind.BUDGET_THRESHOLD,
-            f"{data['budget_id']}:{data['month']}:{threshold}",
+            f"{data['budget_id']}:{data['month']}:{threshold}:{event['event_id']}",
             title=f'{budget_name} đã vượt hạn mức' if threshold >= 100 else f'{budget_name} đã dùng {threshold}%',
             body=f"Bạn đã chi {format_vnd(data['spent'])} trên hạn mức {format_vnd(data['limit'])}.",
             data={'screen': 'budget', 'budget_id': data['budget_id'], 'month': data['month']},

@@ -2,6 +2,7 @@ import 'package:flutter/material.dart';
 
 import '../../services/push_messaging.dart';
 import '../receipt_capture/receipt_capture_screen.dart';
+import '../budget/budget_screen.dart';
 import 'notifications_screen.dart';
 
 /// Mở màn hình tương ứng với `data` của thông báo, dùng chung cho thông báo đẩy và hộp thư.
@@ -17,6 +18,7 @@ class NotificationNavigator {
   static Widget? screenFor(Map<String, dynamic> data) {
     return switch (data['screen']) {
       'add_expense' => const ReceiptCaptureScreen(),
+      'budget' => const BudgetScreen(),
       _ => null,
     };
   }

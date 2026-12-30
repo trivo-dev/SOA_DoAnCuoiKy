@@ -130,7 +130,7 @@ def check_budget_alerts(user_id, old=None, new=None):
     for budget in Budget.objects.select_for_update().filter(id__in=affected):
         spent = budget_spent(budget)
         percentage = int((spent * 100) / budget.limit_amount)
-        for threshold in (80, 100):
+        for threshold in (50, 80, 90):
             if percentage >= threshold:
                 _, created = BudgetAlertSent.objects.get_or_create(
                     budget=budget, month=budget.month, threshold=threshold,
@@ -148,6 +148,12 @@ def check_budget_alerts(user_id, old=None, new=None):
                         },
                         user_id=user_id,
                     )
+            else:
+                # Keep the alert marker only while spending is at or above this
+                # threshold. Dropping below and crossing again can notify again.
+                BudgetAlertSent.objects.filter(
+                    budget=budget, month=budget.month, threshold=threshold,
+                ).delete()
 
 
 def summary_for(user_id, period, selected_day):

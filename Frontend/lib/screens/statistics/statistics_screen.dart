@@ -951,7 +951,27 @@ class _DailySpendingChartPainter extends CustomPainter {
         Paint()..color = isPeak ? const Color(0xFFB92F1D) : const Color(0xFFEAE1D8),
       );
       if (isPeak) {
-        canvas.drawCircle(Offset(centerX, math.max(7.0, barTop - 13)), 5, Paint()..color = const Color(0xFFB92F1D));
+        final amountLabel = amount.round().toString().replaceAllMapped(
+          RegExp(r'\B(?=(\d{3})+(?!\d))'),
+          (_) => '.',
+        );
+        final labelPainter = TextPainter(
+          text: TextSpan(
+            text: amountLabel,
+            style: const TextStyle(
+              fontFamily: AppFonts.mono,
+              fontSize: 9,
+              fontWeight: FontWeight.w700,
+              color: Color(0xFFB92F1D),
+            ),
+          ),
+          textDirection: TextDirection.ltr,
+          maxLines: 1,
+        )..layout();
+        final labelX = (centerX - labelPainter.width / 2)
+            .clamp(left, plotRight - labelPainter.width)
+            .toDouble();
+        labelPainter.paint(canvas, Offset(labelX, math.max(0, barTop - labelPainter.height - 5)));
       }
     }
 
