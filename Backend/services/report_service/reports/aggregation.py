@@ -58,6 +58,7 @@ def update_contribution(event, *, deleted=False):
     ).first()
     if contribution is not None and contribution.last_event_at > event_at:
         return
+    was_active = contribution is not None and contribution.active
 
     old = None
     if contribution is not None and contribution.active:
@@ -109,7 +110,7 @@ def update_contribution(event, *, deleted=False):
     new = None
     if contribution is not None and contribution.active:
         new = {'day': contribution.day, 'category_id': contribution.category_id}
-    check_budget_alerts(user_id, old, new)
+    check_budget_alerts(user_id, old, new, new_expense=new is not None and not was_active)
 
 
 def budget_spent(budget):
@@ -121,7 +122,7 @@ def budget_spent(budget):
     return rows.aggregate(total=Sum('amount'))['total'] or ZERO
 
 
-def check_budget_alerts(user_id, old=None, new=None):
+def check_budget_alerts(user_id, old=None, new=None, *, new_expense=False):
     affected = set()
     for item in (old, new):
         if item:
@@ -154,6 +155,19 @@ def check_budget_alerts(user_id, old=None, new=None):
                 BudgetAlertSent.objects.filter(
                     budget=budget, month=budget.month, threshold=threshold,
                 ).delete()
+        if new_expense and spent >= budget.limit_amount:
+            publish(
+                'budget.threshold_reached',
+                {
+                    'budget_id': budget.pk,
+                    'month': budget.month.strftime('%Y-%m'),
+                    'threshold': 100,
+                    'spent': spent,
+                    'limit': budget.limit_amount,
+                    'category_name': budget.category_name,
+                },
+                user_id=user_id,
+            )
 
 
 def summary_for(user_id, period, selected_day):

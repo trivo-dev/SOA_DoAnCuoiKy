@@ -98,6 +98,23 @@ class ReportAggregationTests(TestCase):
         self.assertEqual(set(BudgetAlertSent.objects.values_list('threshold', flat=True)), {50, 80, 90})
         self.assertEqual(OutboxEvent.objects.filter(event_type='budget.threshold_reached').count(), 6)
 
+    def test_every_new_expense_over_budget_emits_an_over_limit_alert(self):
+        Budget.objects.create(
+            user_id=73, month=date(2026, 12, 1), category_id='', category_name='',
+            limit_amount=Decimal('1000'),
+        )
+        update_contribution(make_event('expense.confirmed', 61, '1000'))
+        update_contribution(make_event('expense.confirmed', 62, '100', occurred_at='2026-12-18T10:00:00+07:00'))
+        update_contribution(make_event('expense.confirmed', 63, '50', occurred_at='2026-12-19T10:00:00+07:00'))
+
+        over_limit_events = OutboxEvent.objects.filter(
+            event_type='budget.threshold_reached', body__data__threshold=100,
+        )
+        self.assertEqual(over_limit_events.count(), 3)
+        self.assertEqual(list(over_limit_events.order_by('id').values_list('body__data__spent', flat=True)), [
+            Decimal('1000'), Decimal('1100'), Decimal('1150'),
+        ])
+
     def test_summary_does_not_leak_other_users(self):
         update_contribution(make_event('expense.confirmed', 6, '25', user_id=73))
         update_contribution(make_event('expense.confirmed', 7, '900', user_id=74))
