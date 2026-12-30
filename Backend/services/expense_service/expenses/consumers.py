@@ -94,23 +94,16 @@ class ExpenseConsumer(EventConsumer):
             return
 
         if operation.action == ExpenseOperation.Action.UPDATE:
-            requested = operation.requested_data or {}
-            expense.status = Expense.Status.REJECTED
+            # A rejected edit does not invalidate the already-confirmed expense.
+            # The current expense record stays unchanged until Wallet confirms
+            # the update, so keep the original transaction visible as completed.
+            expense.status = Expense.Status.COMPLETED
             expense.pending_action = ''
             expense.last_operation_error = reason
-            expense.rejection_reason = reason
+            expense.rejection_reason = ''
             expense.save(update_fields=[
                 'status', 'pending_action', 'last_operation_error', 'rejection_reason', 'updated_at',
             ])
-            publish(
-                'expense.rejected',
-                {
-                    'expense_id': expense.pk,
-                    'amount': int(requested.get('amount', expense.amount)),
-                    'reason': reason,
-                },
-                user_id=expense.user_id,
-            )
             return
 
         if operation.action == ExpenseOperation.Action.DELETE:

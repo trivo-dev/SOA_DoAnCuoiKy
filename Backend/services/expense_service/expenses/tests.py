@@ -215,7 +215,7 @@ class ExpenseSagaTests(APITestCase):
         self.assertFalse(Expense.objects.exclude(pk=self.expense.pk).exists())
         self.assertTrue(OutboxEvent.objects.filter(event_type='expense.updated').exists())
 
-    def test_rejected_update_keeps_old_expense_snapshot(self):
+    def test_rejected_update_keeps_confirmed_expense_completed(self):
         self.expense.status = Expense.Status.COMPLETED
         self.expense.pending_action = Expense.PendingAction.UPDATE
         self.expense.save()
@@ -236,10 +236,12 @@ class ExpenseSagaTests(APITestCase):
         })
 
         self.expense.refresh_from_db()
-        self.assertEqual(self.expense.status, Expense.Status.REJECTED)
+        self.assertEqual(self.expense.status, Expense.Status.COMPLETED)
         self.assertEqual(self.expense.amount, 45000)
         self.assertEqual(self.expense.pending_action, '')
-        self.assertTrue(OutboxEvent.objects.filter(event_type='expense.rejected').exists())
+        self.assertEqual(self.expense.last_operation_error, 'Insufficient wallet balance.')
+        self.assertEqual(self.expense.rejection_reason, '')
+        self.assertFalse(OutboxEvent.objects.filter(event_type='expense.rejected').exists())
 
     def test_refund_cancels_and_emits_report_fact(self):
         self.expense.status = Expense.Status.CANCEL_PENDING
