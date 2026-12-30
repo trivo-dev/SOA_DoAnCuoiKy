@@ -8,12 +8,13 @@ import 'auth_service.dart';
 
 /// Gửi request kèm JWT tới backend, dùng chung cho mọi service cần đăng nhập.
 class AuthorizedClient {
-  AuthorizedClient({http.Client? client, AuthSession? session, this.authService})
+  AuthorizedClient({http.Client? client, AuthSession? session, this.authService, this.timeout = ApiConstants.timeout})
     : _client = client ?? http.Client(),
       _session = session ?? AuthSession.instance;
 
   final http.Client _client;
   final AuthSession _session;
+  final Duration timeout;
 
   /// Dùng để lấy lại JWT khi hết hạn; mặc định tạo AuthService dùng chung client và session.
   final AuthService? authService;
@@ -39,7 +40,7 @@ class AuthorizedClient {
 
   Future<http.Response> _withTimeout(Future<http.Response> response) async {
     try {
-      return await response.timeout(ApiConstants.timeout);
+      return await response.timeout(timeout);
     } on TimeoutException {
       throw ApiException.network;
     } on http.ClientException {

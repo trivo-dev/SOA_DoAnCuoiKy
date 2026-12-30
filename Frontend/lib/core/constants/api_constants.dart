@@ -26,6 +26,7 @@ class ApiConstants {
   static const String notificationsUnreadCount = '/api/notifications/unread-count/';
   static const String notificationsReadAll = '/api/notifications/read-all/';
   static const String reminderSettings = '/api/reminder-settings/';
+  static const String chat = '/api/chat/';
 
   static const Duration timeout = Duration(seconds: 20);
 }
