@@ -219,7 +219,11 @@ class ConsumerTests(TestCase):
         """Đưa sự kiện qua toàn bộ handle_message, như khi nhận từ RabbitMQ."""
         envelope = envelope or {**build_envelope(event_type, data, user_id=user_id), **overrides}
         channel = mock.Mock()
-        with self.captureOnCommitCallbacks(execute=True):
+        # TestCase giữ transaction mở. Consumer chạy trong tiến trình riêng mới được đóng kết nối cũ.
+        with (
+            mock.patch('soa_common.messaging.consumer.close_old_connections'),
+            self.captureOnCommitCallbacks(execute=True),
+        ):
             NotificationConsumer().handle_message(
                 channel, SimpleNamespace(delivery_tag=1), pika.BasicProperties(), json.dumps(envelope).encode()
             )
@@ -240,7 +244,7 @@ class ConsumerTests(TestCase):
                 {'budget_id': 3, 'month': '2026-12', 'threshold': 100, 'spent': 2100000, 'limit': 2000000},
                 'Ngân sách tháng đã vượt hạn mức', '2.100.000 đ', 'budget',
             ),
-            ('scan.completed', {'scan_id': 5, 'merchant': 'Highlands', 'total': '59000'},
+            ('scan.completed', {'scan_id': 5, 'merchant': 'Highlands', 'total_amount': '59000'},
              'Đã đọc xong hóa đơn', 'Highlands · 59.000 đ. Chạm', 'scan'),
             ('scan.failed', {'scan_id': 6}, 'Không đọc được hóa đơn', 'Hãy chụp lại', 'scan'),
             ('expense.rejected', {'expense_id': 9, 'amount': '45000', 'reason': 'Ví không tồn tại.'},
@@ -256,6 +260,23 @@ class ConsumerTests(TestCase):
                 self.assertEqual((notification.user_id, notification.title), (USER_ID, title))
                 self.assertIn(body_part, notification.body)
                 self.assertEqual(notification.data['screen'], screen)
+                push.assert_called_once_with(notification)
+
+    def test_scan_completed_displays_worker_amount_including_zero(self, push):
+        for scan_id, (fields, prefix) in enumerate([
+            ({'total_amount': 567938}, '567.938 đ. '),
+            ({'total_amount': 0}, '0 đ. '),
+            ({'total_amount': None}, ''),
+            ({}, ''),
+        ], start=1):
+            with self.subTest(fields=fields):
+                push.reset_mock()
+                self.deliver('scan.completed', {
+                    'scan_id': scan_id, 'receipt_id': 21, 'needs_review': [], **fields,
+                })
+                notification = Notification.objects.get(kind=NotificationKind.SCAN_COMPLETED, data__scan_id=scan_id)
+                self.assertEqual(notification.body, f'{prefix}Chạm để kiểm tra và lưu khoản chi.')
+                self.assertEqual(notification.data, {'screen': 'scan', 'scan_id': scan_id})
                 push.assert_called_once_with(notification)
 
     def test_same_fact_is_not_notified_twice(self, push):
