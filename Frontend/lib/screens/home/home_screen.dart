@@ -573,6 +573,15 @@ class _HomeScreenState extends State<HomeScreen> {
 
   String _weekDayLabel(DateTime date) => const ['T2', 'T3', 'T4', 'T5', 'T6', 'T7', 'CN'][date.weekday - 1];
 
+  String _weekChartAmount(double amount) {
+    if (amount >= 1000000) {
+      final millions = amount / 1000000;
+      return '${millions == millions.roundToDouble() ? millions.toStringAsFixed(0) : millions.toStringAsFixed(1)}tr';
+    }
+    if (amount >= 1000) return '${(amount / 1000).round()}k';
+    return amount.round().toString();
+  }
+
   String _weekPeakText() {
     if (_loadingHomeStats) return 'Đang tải…';
     if (_weeklySummary == null) return 'Chưa có dữ liệu';
@@ -582,56 +591,122 @@ class _HomeScreenState extends State<HomeScreen> {
 
   Widget _buildWeekChart() {
     if (_loadingHomeStats) {
-      return const SizedBox(height: 112, child: Center(child: CircularProgressIndicator(strokeWidth: 2)));
+      return const SizedBox(height: 145, child: Center(child: CircularProgressIndicator(strokeWidth: 2)));
     }
     if (_weeklySummary == null) {
-      return const SizedBox(height: 112, child: Center(child: Text('Chưa tải được dữ liệu biểu đồ', style: TextStyle(fontSize: 11, color: muted))));
+      return const SizedBox(height: 145, child: Center(child: Text('Chưa tải được dữ liệu biểu đồ', style: TextStyle(fontSize: 11, color: muted))));
     }
+    const todayColor = Color(0xFF278B62);
+    const pastColor = Color(0xFFE49A39);
+    const futureColor = Color(0xFFE4DED6);
     final values = _weekChartValues();
     final maximum = values.fold<double>(0, (current, item) => item.$2 > current ? item.$2 : current);
     final peakIndex = maximum <= 0 ? -1 : values.indexWhere((item) => item.$2 == maximum);
     final today = DateTime.now();
 
-    return SizedBox(
-      height: 116,
-      child: Row(
-        crossAxisAlignment: CrossAxisAlignment.end,
-        children: List.generate(values.length, (index) {
-          final (date, amount) = values[index];
-          final isToday = date.year == today.year && date.month == today.month && date.day == today.day;
-          final isPeak = index == peakIndex;
-          final barHeight = maximum <= 0 ? 4.0 : (amount / maximum * 58).clamp(4.0, 58.0).toDouble();
-          return Expanded(
-            child: Column(children: [
-              SizedBox(
-                height: 24,
-                child: isPeak
-                    ? FittedBox(
-                        fit: BoxFit.scaleDown,
-                        child: Text(_formatMoney(amount), style: const TextStyle(fontSize: 9, fontWeight: FontWeight.bold, color: red)),
-                      )
-                    : null,
-              ),
-              const Spacer(),
-              AnimatedContainer(
-                duration: const Duration(milliseconds: 250),
-                width: 17,
-                height: barHeight,
-                decoration: BoxDecoration(
-                  color: isPeak ? red : isToday ? const Color(0xFFE8A99B) : const Color(0xFFD3D0CC),
-                  borderRadius: const BorderRadius.vertical(top: Radius.circular(4)),
+    return Column(
+      children: [
+        SizedBox(
+          height: 150,
+          child: Row(
+            crossAxisAlignment: CrossAxisAlignment.stretch,
+            children: List.generate(values.length, (index) {
+              final (date, amount) = values[index];
+              final isToday = date.year == today.year && date.month == today.month && date.day == today.day;
+              final isPast = date.isBefore(DateTime(today.year, today.month, today.day));
+              final isPeak = index == peakIndex;
+              final color = isPeak ? red : isToday ? todayColor : isPast ? pastColor : futureColor;
+              final barHeight = maximum <= 0 ? 4.0 : (amount / maximum * 78).clamp(4.0, 78.0).toDouble();
+              return Expanded(
+                child: Padding(
+                  padding: const EdgeInsets.symmetric(horizontal: 1),
+                  child: Column(
+                    children: [
+                      const Spacer(),
+                      if (amount > 0) ...[
+                        SizedBox(
+                          height: 20,
+                          child: FittedBox(
+                            fit: BoxFit.scaleDown,
+                            child: Text(
+                              _weekChartAmount(amount),
+                              maxLines: 1,
+                              style: TextStyle(
+                                fontFamily: AppFonts.mono,
+                                fontSize: 10,
+                                fontWeight: FontWeight.w700,
+                                color: isPeak || isToday ? color : ink,
+                              ),
+                            ),
+                          ),
+                        ),
+                        const SizedBox(height: 3),
+                      ],
+                      Tooltip(
+                        message: '${_formatMoney(amount)} đ',
+                        child: AnimatedContainer(
+                          duration: const Duration(milliseconds: 320),
+                          curve: Curves.easeOutCubic,
+                          width: 17,
+                          height: barHeight,
+                          decoration: BoxDecoration(
+                            gradient: LinearGradient(
+                              begin: Alignment.topCenter,
+                              end: Alignment.bottomCenter,
+                              colors: [color, color.withValues(alpha: 0.78)],
+                            ),
+                            borderRadius: const BorderRadius.vertical(top: Radius.circular(5)),
+                            boxShadow: [
+                              BoxShadow(color: color.withValues(alpha: 0.18), blurRadius: 5, offset: const Offset(0, 2)),
+                            ],
+                          ),
+                        ),
+                      ),
+                      const SizedBox(height: 6),
+                      Text(
+                        _weekDayLabel(date),
+                        style: TextStyle(
+                          fontFamily: AppFonts.mono,
+                          fontSize: 10,
+                          color: color,
+                          fontWeight: isPeak || isToday ? FontWeight.bold : FontWeight.normal,
+                        ),
+                      ),
+                      Text('${date.day}', style: const TextStyle(fontSize: 9, color: muted)),
+                    ],
+                  ),
                 ),
-              ),
-              const SizedBox(height: 6),
-              Text(_weekDayLabel(date), style: TextStyle(fontFamily: AppFonts.mono, fontSize: 10, color: isPeak || isToday ? red : muted, fontWeight: isPeak || isToday ? FontWeight.bold : FontWeight.normal)),
-              Text('${date.day}', style: const TextStyle(fontSize: 9, color: muted)),
-            ]),
-          );
-        }),
-      ),
+              );
+            }),
+          ),
+        ),
+        const SizedBox(height: 10),
+        Wrap(
+          alignment: WrapAlignment.center,
+          spacing: 12,
+          runSpacing: 6,
+          children: [
+            _weekLegendItem(todayColor, 'Hôm nay'),
+            _weekLegendItem(red, 'Chi cao nhất'),
+            _weekLegendItem(pastColor, 'Ngày đã qua'),
+          ],
+        ),
+      ],
     );
   }
 
+  Widget _weekLegendItem(Color color, String label) => Row(
+    mainAxisSize: MainAxisSize.min,
+    children: [
+      Container(
+        width: 8,
+        height: 8,
+        decoration: BoxDecoration(color: color, borderRadius: BorderRadius.circular(3)),
+      ),
+      const SizedBox(width: 4),
+      Text(label, style: const TextStyle(fontFamily: AppFonts.body, fontSize: 9, color: muted)),
+    ],
+  );
   // ================= GỢI Ý =================
 
   Widget _buildSuggestionCard() {
