@@ -94,6 +94,8 @@ def evaluate(case, response):
     problems = [error] if error else []
     if sample:
         problems.append('Dữ liệu mẫu')
+    if answer.startswith('AI đang tạm gián đoạn. Trích từ tài liệu'):
+        problems.append('Trích dẫn dự phòng, chưa có câu trả lời từ Gemini')
     body = normalize(answer.split('Nguồn tham khảo', 1)[0])
     matched = any(s['source'] == case.get('source') for s in sources)
     if not error and 'source' in case:

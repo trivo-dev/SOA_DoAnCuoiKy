@@ -27,13 +27,13 @@ class ChatView(APIView):
         serializer = ChatRequestSerializer(data=request.data)
         serializer.is_valid(raise_exception=True)
         try:
-            result = answer_question(serializer.validated_data['question'])
-        except GeminiBusy as error:
-            logger.warning('Gemini tạm thời không trả lời: %s', error)
+            result = answer_question(serializer.validated_data['question'], request=request)
+        except GeminiBusy:
+            logger.warning('Gemini tạm thời không trả lời')
             detail = 'Trợ lý đang bận. Vui lòng thử lại sau ít phút.'
             return Response({'detail': detail}, status=status.HTTP_503_SERVICE_UNAVAILABLE)
-        except GeminiError as error:
-            logger.error('Gemini báo lỗi: %s', error)
-            detail = 'Trợ lý gặp lỗi khi trả lời. Vui lòng thử câu hỏi khác.'
+        except GeminiError:
+            logger.error('Gemini không khả dụng')
+            detail = 'Dịch vụ trả lời AI đang tạm thời gián đoạn. Bạn vui lòng thử lại sau nhé.'
             return Response({'detail': detail}, status=status.HTTP_502_BAD_GATEWAY)
         return Response(ChatResponseSerializer(result).data)

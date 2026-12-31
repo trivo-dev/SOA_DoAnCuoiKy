@@ -1,5 +1,35 @@
 # Kiểm thử nội dung ExpenseSnap RAG
 
+Xem [kiến trúc Modular RAG, benchmark và lệnh kiểm thử](../../../docs/MODULAR_RAG.md).
+
+## Kiểm thử ngoại tuyến
+
+Từ thư mục gốc, dùng rag-service đã build và kho PostgreSQL đã nạp. Các lệnh này không gọi Gemini.
+
+```powershell
+python -X utf8 Backend/api_tests/rag/test_query_router.py
+python -X utf8 Backend/api_tests/rag/test_retrieval.py
+python -X utf8 Backend/api_tests/rag/test_retrieval.py --extended
+python -X utf8 Backend/api_tests/rag/test_retrieval.py --benchmark
+python -X utf8 Backend/api_tests/rag/benchmark_modular.py
+python -X utf8 Backend/api_tests/rag/benchmark_modular.py --holdout
+```
+
+Benchmark dùng TF-IDF thật, tắt cache và thay bước sinh bằng mock. `check_live.py` dành riêng cho kiểm tra một câu với Gemini thật khi đã có đủ vector semantic. Lệnh này có thể tốn quota.
+
+## Chạy với vector cục bộ và Gemini 3.1 Flash-Lite
+
+Chạy từ thư mục gốc sau khi cập nhật mã dịch vụ.
+
+```powershell
+docker compose up -d --build --no-deps --wait rag-service
+docker compose exec -T rag-service python manage.py ingest_documents --local
+```
+
+Chế độ này lưu vector tần suất từ và cặp từ trong cột JSON của PostgreSQL. Khi truy vấn, dịch vụ tính trọng số TF-IDF theo kho hiện tại, xếp hạng bằng cosine và dùng tối đa RAG_TOP_K đoạn đạt RAG_LOCAL_MIN_SCORE (mặc định 0.13). Từ đồng nghĩa có thể khó khớp. Gemini vẫn cần khóa hoạt động để sinh câu trả lời. Lỗi 402 ở bước này cần kiểm tra tài khoản Gemini.
+
+Cột JSON có thể giữ đồng thời tần suất từ và vector Gemini ở hai trường riêng. Lệnh nạp có khóa và bật semantic bổ sung vector cho đoạn thiếu hoặc đã thay đổi. `--local` giữ vector semantic tương thích của đoạn không đổi. Kiểm tra đủ năm thư mục trước khi nạp vì trình nạp đồng bộ cả những tài liệu bị gỡ.
+
 [20 câu và đáp án chuẩn](cases.json) · [Kết quả local theo từng câu](results.local.md) · [Kho tài liệu](../../services/rag_service/knowledge)
 
 ## Phạm vi và tích hợp
@@ -16,7 +46,7 @@ Mỗi chủ đề có bốn file Markdown và bốn câu. Các tên thư mục g
 
 Trình nạp [documents.py](../../services/rag_service/chat/documents.py) đọc đệ quy các file Markdown trừ README. Dòng `#` đặt tên tài liệu. Mỗi mục `##` tạo một đoạn có tiêu đề, nội dung và nguồn riêng. Giới hạn của trình tách là 1.500 ký tự. Để bộ đề và báo cáo ở ngoài `knowledge/` để câu hỏi, đáp án và kết quả không lọt vào dữ liệu truy xuất.
 
-Các ví dụ tiền tệ minh họa cách tính. Trợ lý trong phiên bản này chỉ dùng tài liệu. Muốn trả lời về chi tiêu thật của từng tài khoản cần dữ liệu đã xác thực và đúng kỳ. Không suy diễn số dư hoặc lịch sử cá nhân từ ví dụ.
+Các ví dụ tiền tệ minh họa cách tính. Với truy vấn tài khoản được hỗ trợ, Snapie dùng API đã xác thực theo người đăng nhập. Dữ liệu trả về từ các API này không đi vào Gemini hoặc cache câu trả lời.
 
 ## Nạp và chạy từ thư mục gốc repo
 
@@ -34,7 +64,7 @@ docker compose exec -T rag-service python manage.py ingest_documents
 python -X utf8 Backend/api_tests/rag/evaluate.py --local --output Backend/api_tests/rag/results.local.md
 ```
 
-Chạy nạp với đủ 5 thư mục. Trình nạp cập nhật các đoạn thay đổi và dọn những đoạn không còn trong bộ tài liệu. Nếu đạt giới hạn Gemini khi nạp, chạy lại lệnh nạp sau khi quota cho phép. Khi chưa có khóa, dịch vụ chỉ nạp văn bản, tìm đoạn có nhiều từ trùng và trả nhãn `[Dữ liệu mẫu]`. Sau khi thêm khóa phải nạp lại để tạo vector cho các đoạn này.
+Nếu đạt giới hạn Gemini khi nạp, chạy lại khi quota cho phép. Khi chưa có khóa, dịch vụ vẫn nạp TF-IDF và có thể trả trích đoạn kèm nguồn. Sau khi thêm khóa, nạp lại để bổ sung vector semantic. Khi đánh giá generation, loại các phản hồi trích dẫn do lỗi dịch vụ khỏi số câu sinh thành công.
 
 Chế độ `--local` dùng Simple JWT trong container rag-service để tạo token test tạm thời theo cách của [chat/tests.py](../../services/rag_service/chat/tests.py). Đích luôn là `http://127.0.0.1:8000/api/chat/`. Script không in hay lưu token. Khi kiểm tra bản deploy, đặt `GATEWAY_URL` là địa chỉ HTTPS gốc không kèm đường dẫn API và `RAG_TOKEN` là access token hợp lệ của tài khoản kiểm thử trong môi trường của tiến trình. Bỏ `--local`.
 
@@ -58,7 +88,7 @@ Mỗi lần chạy gửi 20 câu qua `POST /api/chat/` với JSON `{"question":"
 ```powershell
 docker compose run --rm --no-deps -v "${PWD}\Backend\services\notification_service\notifications:/app/services/notification_service/notifications:ro" notification-service python manage.py test notifications.tests
 docker compose run --rm --no-deps -v "${PWD}\Backend\services\scan_service\scans:/app/services/scan_service/scans:ro" scan-worker python manage.py test scans.tests
-docker compose run --rm --no-deps -v "${PWD}\Backend\services\rag_service\chat:/app/services/rag_service/chat:ro" rag-service python manage.py test chat.tests
+docker compose run --rm -T --no-deps -e GEMINI_API_KEY= -v "${PWD}\Backend\services\rag_service\chat:/app/services/rag_service/chat:ro" rag-service python manage.py test --noinput
 ```
 
 Sau khi cập nhật consumer trên máy chạy bản demo, chạy `docker compose up -d --build --no-deps notification-consumer`. Kiểm tra thông báo bằng sự kiện `scan.completed` từ scan-worker. Quét mới trên điện thoại chạy OCR cục bộ nên không phát sự kiện này.

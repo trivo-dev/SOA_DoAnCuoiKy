@@ -24,15 +24,28 @@ REST_FRAMEWORK = {
     'DEFAULT_THROTTLE_RATES': {'chat': os.environ.get('CHAT_RATE_LIMIT', '10/minute')},
 }
 
-# Để trống GEMINI_API_KEY thì API vẫn chạy và trả câu trả lời mẫu, để làm giao diện trước
+# Thiếu khóa vẫn dùng được định tuyến và trích dẫn tài liệu cục bộ.
 GEMINI_API_KEY = os.environ.get('GEMINI_API_KEY', '').strip()
 LLM_MODEL = os.environ.get('LLM_MODEL', 'gemini-3.1-flash-lite')
 # Đổi model embedding thì phải chạy lại ingest_documents: vector của hai model không so sánh được với nhau
 EMBEDDING_MODEL = os.environ.get('EMBEDDING_MODEL', 'gemini-embedding-001')
 
 KNOWLEDGE_DIR = BASE_DIR / 'knowledge'
-RAG_TOP_K = int(os.environ.get('RAG_TOP_K', '4'))
+RAG_TOP_K = max(1, int(os.environ.get('RAG_TOP_K', '4')))
 RAG_MIN_SCORE = float(os.environ.get('RAG_MIN_SCORE', '0.5'))
 ANSWER_CACHE_SECONDS = int(os.environ.get('ANSWER_CACHE_SECONDS', '3600'))
 
 SPECTACULAR_SETTINGS = {'TITLE': 'ExpenseSnap RAG Service', 'VERSION': '1.0.0', 'SERVE_INCLUDE_SCHEMA': False}
+
+RAG_LOCAL_MIN_SCORE = float(os.getenv('RAG_LEXICAL_THRESHOLD', os.getenv('RAG_LOCAL_MIN_SCORE', '0.13')))
+RAG_PIPELINE_MODE = os.getenv('RAG_PIPELINE_MODE', 'modular')
+RAG_RETRIEVAL_MODE = os.getenv('RAG_RETRIEVAL_MODE', 'hybrid')
+RAG_ENABLE_ROUTER = env_bool('RAG_ENABLE_ROUTER', 'True')
+RAG_ENABLE_SEMANTIC = env_bool('RAG_ENABLE_SEMANTIC', 'True')
+RAG_ENABLE_HYBRID = env_bool('RAG_ENABLE_HYBRID', 'True')
+RAG_ENABLE_FALLBACK = env_bool('RAG_ENABLE_FALLBACK', 'True')
+RAG_RRF_K = max(0, int(os.getenv('RAG_RRF_K', '60')))
+RAG_CANDIDATES = int(os.getenv('RAG_CANDIDATES', '12'))
+RAG_MAX_RETRIES = max(0, min(3, int(os.getenv('RAG_MAX_RETRIES', '2'))))
+RAG_TIMEOUT_SECONDS = max(1, min(17, float(os.getenv('RAG_TIMEOUT_SECONDS', '16'))))
+LOGGING = {**LOGGING, 'loggers': {**LOGGING['loggers'], 'chat': {'level': 'INFO'}}}
