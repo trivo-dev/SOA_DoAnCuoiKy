@@ -122,7 +122,8 @@ class ModularChatTests(TestCase):
     @override_settings(GEMINI_API_KEY='')
     def test_offline_excerpt_from_real_markdown(self):
         result = self.ask('Xin chào, lãi kép là gì?')
-        self.assertIn('Trích từ tài liệu', result['answer'])
+        self.assertNotIn('Trích từ tài liệu', result['answer'])
+        self.assertIn('lãi', result['answer'].lower())
         self.assertEqual([s['source'] for s in result['sources']], ['04_tai_chinh_co_ban/lai_kep.md'])
 
     @patch('chat.personal._get')
