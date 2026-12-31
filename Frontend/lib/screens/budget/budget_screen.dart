@@ -192,7 +192,7 @@ class _BudgetScreenState extends State<BudgetScreen> {
                         labelText: 'Hạn mức chi tiêu tháng',
                         suffixText: 'đ',
                         border: OutlineInputBorder(),
-                        helperText: 'Cảnh báo khi đạt 50%, 80% và 90% hạn mức.',
+                        helperText: 'Thông báo trong app và thông báo đẩy khi đạt 50%, 80%, 90% hoặc vượt hạn mức.',
                       ),
                     ),
                     const SizedBox(height: 14),

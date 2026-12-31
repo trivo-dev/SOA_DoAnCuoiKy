@@ -14,6 +14,7 @@ import '../../services/push_service.dart';
 import '../../widgets/chibi_ai_mascot.dart';
 import '../../widgets/notification_bell.dart';
 import '../chat/chat_screen.dart';
+import '../budget/budget_screen.dart';
 import '../notifications/notification_navigator.dart';
 import '../expenses/expense_detail_screen.dart';
 import '../expenses/expense_form_screen.dart';
@@ -37,6 +38,7 @@ class _HomeScreenState extends State<HomeScreen> {
   final ReportService _reportService = ReportService();
   ReportSummary? _monthlySummary;
   ReportSummary? _weeklySummary;
+  MonthlyBudget? _monthlyBudget;
   bool _loadingHomeStats = true;
   List<ExpenseEntry> _recentExpenses = const [];
   bool _loadingRecent = true;
@@ -172,18 +174,115 @@ class _HomeScreenState extends State<HomeScreen> {
     }
   }
 
+  Future<MonthlyBudget?> _tryLoadMonthlyBudget(DateTime month) async {
+    try {
+      final budgets = await _reportService.getBudgets(month);
+      for (final budget in budgets) {
+        if (budget.categoryId.isEmpty) return budget;
+      }
+    } catch (_) {
+      // Keep the home screen usable if budget data is unavailable.
+    }
+    return null;
+  }
+
   Future<void> _loadHomeStats() async {
     final now = DateTime.now();
-    final summaries = await Future.wait([
+    final summaries = await Future.wait<Object?>([
       _tryLoadSummary('month', now),
       _tryLoadSummary('week', now),
+      _tryLoadMonthlyBudget(now),
     ]);
     if (!mounted) return;
     setState(() {
-      _monthlySummary = summaries[0];
-      _weeklySummary = summaries[1];
+      _monthlySummary = summaries[0] as ReportSummary?;
+      _weeklySummary = summaries[1] as ReportSummary?;
+      _monthlyBudget = summaries[2] as MonthlyBudget?;
       _loadingHomeStats = false;
     });
+  }
+
+  Future<void> _openMonthlyBudget() async {
+    await Navigator.of(context).push<void>(MaterialPageRoute(builder: (_) => const BudgetScreen()));
+    if (mounted) await _loadHomeStats();
+  }
+
+  Widget _buildMonthlyBudgetProgress() {
+    if (_loadingHomeStats) return const SizedBox.shrink();
+    final budget = _monthlyBudget;
+    if (budget == null || budget.limit <= 0) {
+      return InkWell(
+        onTap: _openMonthlyBudget,
+        borderRadius: BorderRadius.circular(7),
+        child: const Padding(
+          padding: EdgeInsets.symmetric(vertical: 4),
+          child: Row(
+            children: [
+              Icon(Icons.tune, size: 14, color: red),
+              SizedBox(width: 6),
+              Expanded(child: Text('Chưa đặt hạn mức chi tiêu tháng', style: TextStyle(fontSize: 10, color: muted))),
+              Text('Đặt mức', style: TextStyle(fontSize: 10, color: red)),
+            ],
+          ),
+        ),
+      );
+    }
+
+    final spent = _monthlySummary?.total ?? budget.spent;
+    final percentage = (spent * 100 / budget.limit).round();
+    final remaining = budget.limit - spent;
+    return InkWell(
+      onTap: _openMonthlyBudget,
+      borderRadius: BorderRadius.circular(8),
+      child: Container(
+        padding: const EdgeInsets.symmetric(horizontal: 10, vertical: 9),
+        decoration: BoxDecoration(
+          color: const Color(0xFFFFF5EF),
+          borderRadius: BorderRadius.circular(8),
+          border: Border.all(color: const Color(0xFFF0DED4)),
+        ),
+        child: Column(
+          crossAxisAlignment: CrossAxisAlignment.start,
+          children: [
+            Row(
+              children: [
+                const Expanded(child: Text('Hạn mức chi tiêu tháng', style: TextStyle(fontSize: 10, color: muted))),
+                Text(
+                  '${_formatMoney(spent)} / ${_formatMoney(budget.limit)} đ',
+                  style: const TextStyle(fontFamily: AppFonts.mono, fontSize: 9, fontWeight: FontWeight.w700, color: ink),
+                ),
+              ],
+            ),
+            const SizedBox(height: 7),
+            ClipRRect(
+              borderRadius: BorderRadius.circular(20),
+              child: LinearProgressIndicator(
+                value: (spent / budget.limit).clamp(0.0, 1.0),
+                minHeight: 7,
+                color: const Color(0xFF18A558),
+                backgroundColor: const Color(0xFFE8E5E1),
+              ),
+            ),
+            const SizedBox(height: 6),
+            Row(
+              children: [
+                Expanded(
+                  child: Text(
+                    'Đã sử dụng $percentage%',
+                    style: TextStyle(fontSize: 10, fontWeight: FontWeight.w600,
+                      color: percentage >= 80 ? red : const Color(0xFF287747)),
+                  ),
+                ),
+                Text(
+                  remaining >= 0 ? 'Còn ${_formatMoney(remaining)} đ' : 'Vượt ${_formatMoney(-remaining)} đ',
+                  style: const TextStyle(fontSize: 10, color: muted),
+                ),
+              ],
+            ),
+          ],
+        ),
+      ),
+    );
   }
 
   Future<void> _refreshHomeData() async {
@@ -420,6 +519,8 @@ class _HomeScreenState extends State<HomeScreen> {
             const SizedBox(width: 5),
             Expanded(child: Text(comparison, maxLines: 1, overflow: TextOverflow.ellipsis, style: const TextStyle(fontFamily: AppFonts.body, fontSize: 10, color: ink))),
           ]),
+          const SizedBox(height: 12),
+          _buildMonthlyBudgetProgress(),
           const SizedBox(height: 25),
           const Divider(color: border, height: 1),
           const SizedBox(height: 16),

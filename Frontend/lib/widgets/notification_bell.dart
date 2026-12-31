@@ -1,6 +1,7 @@
 import 'dart:async';
 
 import 'package:flutter/material.dart';
+import 'package:flutter/foundation.dart';
 
 import '../core/theme/app_theme.dart';
 import '../screens/notifications/notifications_screen.dart';
@@ -51,7 +52,7 @@ class _NotificationBellState extends State<NotificationBell> {
 
   void _onMessage(PushMessage message) {
     _refresh();
-    if (message.data['kind'] == 'wallet_transfer') return;
+    if (message.data['kind'] == 'wallet_transfer' || defaultTargetPlatform == TargetPlatform.android) return;
     ScaffoldMessenger.of(context).showSnackBar(
       SnackBar(
         content: Text([message.title, message.body].nonNulls.join('\n')),

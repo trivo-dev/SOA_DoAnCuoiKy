@@ -347,7 +347,7 @@ class _StatisticsScreenState extends State<StatisticsScreen> {
                         PieChart(
                           PieChartData(
                             sectionsSpace: 1,
-                            centerSpaceRadius: 39,
+                            centerSpaceRadius: 46,
                             sections: [
                               for (var i = 0; i < categories.length; i++)
                                 PieChartSectionData(
@@ -366,12 +366,18 @@ class _StatisticsScreenState extends State<StatisticsScreen> {
                               'TỔNG CHI',
                               style: TextStyle(fontFamily: AppFonts.mono, fontSize: 8, color: AppColors.textSecondary),
                             ),
-                            Text(
-                              _compactMoney(summary.total),
-                              style: const TextStyle(
-                                fontFamily: AppFonts.mono,
-                                fontSize: 19,
-                                fontWeight: FontWeight.w700,
+                            SizedBox(
+                              width: 90,
+                              child: FittedBox(
+                                fit: BoxFit.scaleDown,
+                                child: Text(
+                                  _groupedNumber(summary.total),
+                                  style: const TextStyle(
+                                    fontFamily: AppFonts.mono,
+                                    fontSize: 16,
+                                    fontWeight: FontWeight.w700,
+                                  ),
+                                ),
                               ),
                             ),
                             const Text('₫', style: TextStyle(color: AppColors.primary, fontSize: 10)),
@@ -503,6 +509,10 @@ class _StatisticsScreenState extends State<StatisticsScreen> {
     final peak = bars.isEmpty ? null : bars.reduce((a, b) => a.amount >= b.amount ? a : b);
     final maxValue = bars.fold<double>(0, (value, item) => math.max(value, item.amount));
     final peakIndex = peak == null ? -1 : bars.indexOf(peak);
+    final todayIndex = bars.indexWhere((item) => item.isToday);
+    final todayAmount = todayIndex < 0 ? null : bars[todayIndex].amount;
+    final dailyAmount = _period == 'day' ? summary.total : todayAmount;
+    final dailyAmountLabel = _period == 'day' && todayIndex < 0 ? 'Ngày đã chọn chi:' : 'Hôm nay đã chi:';
     final periodDays = summary.endDate.difference(summary.startDate).inDays + 1;
     final averagePerDay = periodDays <= 0 ? 0.0 : summary.total / periodDays;
     return Container(
@@ -543,7 +553,7 @@ class _StatisticsScreenState extends State<StatisticsScreen> {
                           alignment: PlaceholderAlignment.middle,
                           child: Icon(Icons.push_pin_outlined, size: 12, color: AppColors.primary),
                         ),
-                        TextSpan(text: ' Đỉnh: ${peak.dateLabel} (${_compactMoney(peak.amount)} đ)'),
+                        TextSpan(text: ' Đỉnh: ${peak.dateLabel} (${_money(peak.amount).replaceAll('₫', 'đ')})'),
                       ],
                     ),
                     maxLines: 2,
@@ -586,18 +596,54 @@ class _StatisticsScreenState extends State<StatisticsScreen> {
               border: Border.all(color: const Color(0xFFEEDDD4)),
               borderRadius: BorderRadius.circular(6),
             ),
-            child: Row(
+            child: Column(
+              mainAxisSize: MainAxisSize.min,
               children: [
-                const Expanded(
-                  child: Text(
-                    'Chi tiêu trung bình ngày:',
-                    style: TextStyle(fontFamily: AppFonts.mono, fontSize: 10, color: AppColors.textSecondary),
+                Row(
+                  children: [
+                    const Expanded(
+                      child: Text(
+                        'Chi tiêu trung bình ngày:',
+                        style: TextStyle(fontFamily: AppFonts.mono, fontSize: 10, color: AppColors.textSecondary),
+                      ),
+                    ),
+                    Text(
+                      '${_money(averagePerDay).replaceAll('₫', 'đ')}/ngày',
+                      style: const TextStyle(fontFamily: AppFonts.mono, fontSize: 11, fontWeight: FontWeight.w700),
+                    ),
+                  ],
+                ),
+                if (dailyAmount != null && (_period == 'day' || todayIndex >= 0)) ...[
+                  const SizedBox(height: 8),
+                  Row(
+                    children: [
+                      const DecoratedBox(
+                        decoration: BoxDecoration(color: Color(0xFF4F8A78), shape: BoxShape.circle),
+                        child: SizedBox(width: 8, height: 8),
+                      ),
+                      const SizedBox(width: 6),
+                      Expanded(
+                        child: Text(
+                          dailyAmountLabel,
+                          style: const TextStyle(
+                            fontFamily: AppFonts.mono,
+                            fontSize: 10,
+                            color: AppColors.textSecondary,
+                          ),
+                        ),
+                      ),
+                      Text(
+                        _money(dailyAmount).replaceAll('₫', 'đ'),
+                        style: const TextStyle(
+                          fontFamily: AppFonts.mono,
+                          fontSize: 11,
+                          color: Color(0xFF4F8A78),
+                          fontWeight: FontWeight.w700,
+                        ),
+                      ),
+                    ],
                   ),
-                ),
-                Text(
-                  '${_money(averagePerDay).replaceAll('₫', 'đ')}/ngày',
-                  style: const TextStyle(fontFamily: AppFonts.mono, fontSize: 11, fontWeight: FontWeight.w700),
-                ),
+                ],
               ],
             ),
           ),
@@ -854,6 +900,7 @@ class _StatisticsScreenState extends State<StatisticsScreen> {
           '${day.day}',
           amounts[_dayKey(day)] ?? 0,
           '${day.day.toString().padLeft(2, '0')}/${day.month.toString().padLeft(2, '0')}',
+          isToday: _isSameDate(day, DateTime.now()),
         ),
     ];
   }
@@ -869,23 +916,23 @@ class _StatisticsScreenState extends State<StatisticsScreen> {
   }
 
   static String _dayKey(DateTime value) => '${value.year}-${value.month}-${value.day}';
+  static bool _isSameDate(DateTime a, DateTime b) => a.year == b.year && a.month == b.month && a.day == b.day;
   static int _percentage(double amount, double total) => total <= 0 ? 0 : (amount / total * 100).round();
-  static String _compactMoney(double value) =>
-      value >= 1000000 ? '${(value / 1000000).toStringAsFixed(0)}tr' : '${(value / 1000).toStringAsFixed(0)}k';
-
-  static String _money(double value) {
+  static String _groupedNumber(double value) {
     final digits = value.round().toString();
-    final grouped = digits.replaceAllMapped(RegExp(r'\B(?=(\d{3})+(?!\d))'), (_) => '.');
-    return '$grouped ₫';
+    return digits.replaceAllMapped(RegExp(r'\B(?=(\d{3})+(?!\d))'), (_) => '.');
   }
+
+  static String _money(double value) => '${_groupedNumber(value)} ₫';
 }
 
 class _ChartPoint {
-  const _ChartPoint(this.label, this.amount, this.dateLabel);
+  const _ChartPoint(this.label, this.amount, this.dateLabel, {this.isToday = false});
 
   final String label;
   final double amount;
   final String dateLabel;
+  final bool isToday;
 }
 
 class _DailySpendingChartPainter extends CustomPainter {
@@ -932,12 +979,13 @@ class _DailySpendingChartPainter extends CustomPainter {
     final barWidth = math.min(12.0, groupWidth * 0.68);
     for (var i = 0; i < bars.length; i++) {
       final amount = bars[i].amount;
-      if (amount <= 0) continue;
+      final isToday = bars[i].isToday;
+      if (amount <= 0 && !isToday) continue;
       final centerX = left + groupWidth * (i + 0.5);
-      final barTop = plotBottom - (amount / maxY).clamp(0.0, 1.0).toDouble() * plotHeight;
+      final barTop = amount <= 0 ? plotBottom : plotBottom - (amount / maxY).clamp(0.0, 1.0).toDouble() * plotHeight;
       final rect = Rect.fromLTRB(centerX - barWidth / 2, barTop, centerX + barWidth / 2, plotBottom);
       final isPeak = i == peakIndex;
-      if (isPeak) {
+      if (isPeak && amount > 0) {
         canvas.drawRRect(
           RRect.fromRectAndRadius(rect.inflate(2), const Radius.circular(2)),
           Paint()
@@ -946,64 +994,121 @@ class _DailySpendingChartPainter extends CustomPainter {
             ..strokeWidth = 1,
         );
       }
-      canvas.drawRRect(
-        RRect.fromRectAndRadius(rect, const Radius.circular(2)),
-        Paint()..color = isPeak ? const Color(0xFFB92F1D) : const Color(0xFFEAE1D8),
-      );
-      if (isPeak) {
-        final amountLabel = amount.round().toString().replaceAllMapped(
-          RegExp(r'\B(?=(\d{3})+(?!\d))'),
-          (_) => '.',
+      if (amount > 0) {
+        canvas.drawRRect(
+          RRect.fromRectAndRadius(rect, const Radius.circular(2)),
+          Paint()
+            ..color = isToday
+                ? const Color(0xFF4F8A78)
+                : isPeak
+                ? const Color(0xFFB92F1D)
+                : const Color(0xFFD98A32),
         );
+      }
+      final showAmount = period == 'month' ? isPeak : isToday || isPeak;
+      if (showAmount) {
+        final amountLabel = amount.round().toString().replaceAllMapped(RegExp(r'\B(?=(\d{3})+(?!\d))'), (_) => '.');
         final labelPainter = TextPainter(
           text: TextSpan(
             text: amountLabel,
-            style: const TextStyle(
+            style: TextStyle(
               fontFamily: AppFonts.mono,
               fontSize: 9,
               fontWeight: FontWeight.w700,
-              color: Color(0xFFB92F1D),
+              color: isPeak ? const Color(0xFFB92F1D) : const Color(0xFF4F8A78),
             ),
           ),
           textDirection: TextDirection.ltr,
           maxLines: 1,
         )..layout();
-        final labelX = (centerX - labelPainter.width / 2)
-            .clamp(left, plotRight - labelPainter.width)
-            .toDouble();
+        final labelX = (centerX - labelPainter.width / 2).clamp(left, plotRight - labelPainter.width).toDouble();
         labelPainter.paint(canvas, Offset(labelX, math.max(0, barTop - labelPainter.height - 5)));
       }
     }
 
-    for (final index in _labelIndexes()) {
+    for (final index in _labelIndexes(groupWidth)) {
       final centerX = left + groupWidth * (index + 0.5);
       final isPeak = index == peakIndex;
+      final label = period == 'month'
+          ? bars[index].label.padLeft(2, '0')
+          : period == 'year'
+          ? bars[index].label
+          : bars[index].dateLabel;
       _drawText(
         canvas,
-        period == 'year' ? bars[index].label : bars[index].dateLabel,
+        label,
         Offset(centerX, plotBottom + 7),
         TextStyle(
           fontFamily: AppFonts.mono,
           fontSize: 9,
-          fontWeight: isPeak ? FontWeight.w700 : FontWeight.normal,
-          color: isPeak ? const Color(0xFFB92F1D) : AppColors.textSecondary,
+          fontWeight: isPeak || bars[index].isToday ? FontWeight.w700 : FontWeight.normal,
+          color: bars[index].isToday
+              ? const Color(0xFF4F8A78)
+              : isPeak
+              ? const Color(0xFFB92F1D)
+              : AppColors.textSecondary,
         ),
         centered: true,
       );
     }
   }
 
-  List<int> _labelIndexes() {
+  List<int> _labelIndexes(double groupWidth) {
     if (bars.length == 1) return const [0];
-    final indexes = <int>{0, bars.length - 1, peakIndex};
-    if (period == 'month') {
-      final tenthDay = bars.indexWhere((item) => item.label == '10');
-      if (tenthDay >= 0) indexes.add(tenthDay);
-    } else if (period == 'year') {
-      indexes.addAll([3, 6, 9].where((index) => index < bars.length));
+    if (period == 'week') return List.generate(bars.length, (index) => index);
+    if (period != 'month') {
+      final indexes = <int>{0, bars.length - 1, peakIndex};
+      if (period == 'year') indexes.addAll([3, 6, 9].where((index) => index < bars.length));
+      indexes.removeWhere((index) => index < 0 || index >= bars.length);
+      return indexes.toList()..sort();
     }
-    indexes.removeWhere((index) => index < 0 || index >= bars.length);
-    return indexes.toList()..sort();
+
+    final anchors = <int>{0, bars.length - 1};
+    for (final day in ['10', '20']) {
+      final index = bars.indexWhere((item) => item.label == day);
+      if (index >= 0) anchors.add(index);
+    }
+    anchors.removeWhere((index) => index < 0 || index >= bars.length);
+
+    // Keep today's label first, then the peak, so nearby month-end labels never collide.
+    final todayIndex = bars.indexWhere((item) => item.isToday);
+    final candidates = <int>{if (todayIndex >= 0) todayIndex, if (peakIndex >= 0) peakIndex, ...anchors};
+    final ordered = <int>[if (todayIndex >= 0) todayIndex, if (peakIndex >= 0) peakIndex];
+    ordered.addAll(anchors.where((index) => !ordered.contains(index)).toList()..sort());
+
+    final accepted = <int>[];
+    for (final index in ordered) {
+      if (!candidates.contains(index)) continue;
+      final text = period == 'month'
+          ? bars[index].label.padLeft(2, '0')
+          : period == 'year'
+          ? bars[index].label
+          : bars[index].dateLabel;
+      final width = _textWidth(text);
+      final overlaps = accepted.any((other) {
+        final otherText = period == 'month'
+            ? bars[other].label.padLeft(2, '0')
+            : period == 'year'
+            ? bars[other].label
+            : bars[other].dateLabel;
+        final minimumDistance = (width + _textWidth(otherText)) / 2 + 4;
+        return (index - other).abs() * groupWidth < minimumDistance;
+      });
+      if (!overlaps) accepted.add(index);
+    }
+    return accepted..sort();
+  }
+
+  double _textWidth(String text) {
+    final painter = TextPainter(
+      text: TextSpan(
+        text: text,
+        style: const TextStyle(fontFamily: AppFonts.mono, fontSize: 9),
+      ),
+      textDirection: TextDirection.ltr,
+      maxLines: 1,
+    )..layout();
+    return painter.width;
   }
 
   void _drawDashedLine(Canvas canvas, Offset start, Offset end) {
@@ -1024,8 +1129,16 @@ class _DailySpendingChartPainter extends CustomPainter {
     painter.paint(canvas, Offset(centered ? position.dx - painter.width / 2 : position.dx, position.dy));
   }
 
-  static String _compact(double amount) =>
-      amount >= 1000000 ? '${(amount / 1000000).toStringAsFixed(0)}tr' : '${(amount / 1000).toStringAsFixed(0)}k';
+  static String _compact(double amount) {
+    if (amount >= 1000000) {
+      final value = (amount / 1000000)
+          .toStringAsFixed(2)
+          .replaceFirst(RegExp(r'0+$'), '')
+          .replaceFirst(RegExp(r'\.$'), '');
+      return '${value.replaceAll('.', ',')}tr';
+    }
+    return '${(amount / 1000).toStringAsFixed(0)}k';
+  }
 
   @override
   bool shouldRepaint(covariant _DailySpendingChartPainter oldDelegate) =>

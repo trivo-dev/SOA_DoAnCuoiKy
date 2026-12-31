@@ -1,7 +1,9 @@
 import 'dart:async';
+import 'dart:convert';
 
 import 'package:firebase_core/firebase_core.dart';
 import 'package:flutter/services.dart';
+import 'package:flutter_local_notifications/flutter_local_notifications.dart';
 
 import 'api_exception.dart';
 import 'notification_service.dart';
@@ -20,9 +22,11 @@ class PushService {
   final PushMessaging _messaging;
   final NotificationService _notificationService;
   final StreamController<PushMessage> _foregroundMessages = StreamController.broadcast();
+  final FlutterLocalNotificationsPlugin _localNotifications = FlutterLocalNotificationsPlugin();
 
   List<StreamSubscription<Object?>> _subscriptions = [];
   String? _token;
+  bool _localNotificationsInitialized = false;
 
   /// Thông báo tới khi app đang mở.
   Stream<PushMessage> get foregroundMessages => _foregroundMessages.stream;
@@ -33,8 +37,15 @@ class PushService {
     final platform = _messaging.platform;
     if (platform == null || _subscriptions.isNotEmpty) return;
 
+    if (platform == 'android') {
+      await _ignoreErrors(() => _initializeLocalNotifications(onOpened));
+    }
+
     final subscriptions = [
-      _messaging.onForegroundMessage.listen(_foregroundMessages.add),
+      _messaging.onForegroundMessage.listen((message) {
+        _foregroundMessages.add(message);
+        if (platform == 'android') unawaited(_showForegroundNotification(message));
+      }),
       _messaging.onMessageOpened.listen(onOpened),
       _messaging.onTokenRefresh.listen((token) => _register(token, platform)),
     ];
@@ -52,6 +63,72 @@ class PushService {
       final stopped = !identical(_subscriptions, subscriptions); // đã đăng xuất trong lúc chờ
       if (token != null && !stopped) await _register(token, platform);
     });
+  }
+
+  Future<void> _initializeLocalNotifications(void Function(PushMessage message) onOpened) async {
+    if (_localNotificationsInitialized) return;
+    const settings = InitializationSettings(android: AndroidInitializationSettings('@mipmap/ic_launcher'));
+    await _localNotifications.initialize(
+      settings,
+      onDidReceiveNotificationResponse: (response) {
+        final payload = response.payload;
+        if (payload == null || payload.isEmpty) return;
+        try {
+          final decoded = jsonDecode(payload);
+          if (decoded is Map<String, dynamic>) {
+            onOpened(
+              PushMessage(
+                title: decoded['title'] as String?,
+                body: decoded['body'] as String?,
+                data: Map<String, dynamic>.from(decoded['data'] as Map? ?? const {}),
+              ),
+            );
+          }
+        } on FormatException {
+          // Bỏ qua payload cũ hoặc không hợp lệ.
+        } on TypeError {
+          // Bỏ qua payload không đúng định dạng.
+        }
+      },
+    );
+    const channel = AndroidNotificationChannel(
+      'expensesnap_push',
+      'Thông báo ExpenseSnap',
+      description: 'Thông báo chi tiêu và ngân sách',
+      importance: Importance.max,
+    );
+    await _localNotifications
+        .resolvePlatformSpecificImplementation<AndroidFlutterLocalNotificationsPlugin>()
+        ?.createNotificationChannel(channel);
+    _localNotificationsInitialized = true;
+  }
+
+  Future<void> _showForegroundNotification(PushMessage message) async {
+    final title = message.title?.trim();
+    final body = message.body?.trim();
+    if ((title == null || title.isEmpty) && (body == null || body.isEmpty)) return;
+    try {
+      await _localNotifications.show(
+        DateTime.now().microsecondsSinceEpoch.remainder(0x7fffffff),
+        title ?? 'ExpenseSnap',
+        body ?? '',
+        const NotificationDetails(
+          android: AndroidNotificationDetails(
+            'expensesnap_push',
+            'Thông báo ExpenseSnap',
+            channelDescription: 'Thông báo chi tiêu và ngân sách',
+            importance: Importance.max,
+            priority: Priority.high,
+            icon: '@mipmap/ic_launcher',
+          ),
+        ),
+        payload: jsonEncode({'title': title, 'body': body, 'data': message.data}),
+      );
+    } on PlatformException {
+      // Push là phần phụ; lỗi hiển thị không được làm gián đoạn app.
+    } on MissingPluginException {
+      // Push là phần phụ; lỗi hiển thị không được làm gián đoạn app.
+    }
   }
 
   /// Gọi trước khi xóa phiên đăng nhập, vì hủy thiết bị cần JWT. Không bao giờ ném lỗi.
@@ -88,6 +165,8 @@ class PushService {
     } on FirebaseException {
       return false;
     } on PlatformException {
+      return false;
+    } on MissingPluginException {
       return false;
     } on TimeoutException {
       return false;
