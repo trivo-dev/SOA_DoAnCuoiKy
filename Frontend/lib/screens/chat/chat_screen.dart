@@ -204,28 +204,6 @@ class _ChatScreenState extends State<ChatScreen> {
               ),
             ] else ...[
               Text(item.text, style: const TextStyle(height: 1.5)),
-              if (item.sources.isNotEmpty) ...[
-                const Padding(padding: EdgeInsets.symmetric(vertical: 11), child: Divider(height: 1)),
-                const Text('NGUỒN', style: AppTheme.monoLabel),
-                const SizedBox(height: 6),
-                for (final source in item.sources)
-                  Padding(
-                    padding: const EdgeInsets.only(bottom: 4),
-                    child: Row(
-                      crossAxisAlignment: CrossAxisAlignment.start,
-                      children: [
-                        const Icon(Icons.menu_book_outlined, size: 15, color: AppColors.textSecondary),
-                        const SizedBox(width: 6),
-                        Expanded(
-                          child: Text(
-                            source.source.isEmpty ? source.title : '${source.title} · ${source.source}',
-                            style: const TextStyle(fontSize: 11, color: AppColors.textSecondary),
-                          ),
-                        ),
-                      ],
-                    ),
-                  ),
-              ],
             ],
           ],
         ),
@@ -307,12 +285,11 @@ class _ChatItem {
     this.isUser = false,
     this.isError = false,
     this.failedQuestion,
-    this.sources = const [],
   });
 
   factory _ChatItem.user(String text) => _ChatItem._(text: text, isUser: true);
 
-  factory _ChatItem.answer(ChatResponse response) => _ChatItem._(text: response.answer, sources: response.sources);
+  factory _ChatItem.answer(ChatResponse response) => _ChatItem._(text: response.answer);
 
   factory _ChatItem.failure(String question, String error) =>
       _ChatItem._(text: error, isError: true, failedQuestion: question);
@@ -321,5 +298,4 @@ class _ChatItem {
   final bool isUser;
   final bool isError;
   final String? failedQuestion;
-  final List<ChatSource> sources;
 }
