@@ -6,11 +6,13 @@ import '../../core/theme/app_theme.dart';
 import '../../models/expense.dart';
 import '../../services/api_exception.dart';
 import '../../services/expense_service.dart';
+import '../../services/wallet_service.dart';
 import 'expense_detail_screen.dart';
 import '../profile/profile_screen.dart';
 import '../receipt_capture/receipt_capture_screen.dart';
 import '../statistics/statistics_screen.dart';
 import 'expense_form_screen.dart';
+import 'income_detail_screen.dart';
 
 class ExpenseListScreen extends StatefulWidget {
   const ExpenseListScreen({super.key, this.expenseService});
@@ -23,18 +25,26 @@ class ExpenseListScreen extends StatefulWidget {
 
 class _ExpenseListScreenState extends State<ExpenseListScreen> {
   late final ExpenseService _service = widget.expenseService ?? ExpenseService();
+  final WalletService _walletService = WalletService();
   final _searchController = TextEditingController();
   List<ExpenseCategory> _categories = const [];
   List<ExpenseEntry> _expenses = const [];
+  List<WalletIncomeRecord> _incomes = const [];
+  List<WalletOpeningRecord> _openingBalances = const [];
+  List<ExpenseEntry> _summaryExpenses = const [];
+  int _totalWalletBalance = 0;
+  late DateTime _selectedMonth = DateTime(DateTime.now().year, DateTime.now().month);
   String? _error;
   String? _status;
   int? _categoryId;
+  String _flowType = 'all';
   DateTime? _from;
   DateTime? _to;
   int _page = 1;
   int _count = 0;
   bool _hasNext = false;
   bool _loading = true;
+  bool _loadingIncomes = true;
   bool _loadingMore = false;
   bool _showStatistics = false;
   Timer? _pendingTimer;
@@ -46,6 +56,7 @@ class _ExpenseListScreenState extends State<ExpenseListScreen> {
     super.initState();
     _loadCategories();
     _loadExpenses(reset: true);
+    _loadIncomes();
   }
 
   @override
@@ -65,6 +76,94 @@ class _ExpenseListScreenState extends State<ExpenseListScreen> {
     }
   }
 
+  Future<void> _loadIncomes() async {
+    try {
+      final values = await Future.wait([
+        _walletService.getIncomes().catchError((_) => <WalletIncomeRecord>[]),
+        _walletService.getOpeningBalances().catchError((_) => <WalletOpeningRecord>[]),
+        _walletService.getWallets().catchError((_) => <WalletRecord>[]),
+      ]);
+      if (mounted) {
+        setState(() {
+          _incomes = values[0] as List<WalletIncomeRecord>;
+          _openingBalances = values[1] as List<WalletOpeningRecord>;
+          _totalWalletBalance = (values[2] as List<WalletRecord>).fold<int>(0, (sum, wallet) => sum + wallet.balance);
+        });
+      }
+    } catch (_) {
+      // Expense history still works if the income endpoint is unavailable.
+    } finally {
+      if (mounted) setState(() => _loadingIncomes = false);
+    }
+  }
+
+  Future<void> _refreshTransactions() async {
+    await Future.wait([_loadExpenses(reset: true), _loadIncomes()]);
+  }
+
+  DateTime get _monthStart => DateTime(_selectedMonth.year, _selectedMonth.month);
+  DateTime get _monthEnd => DateTime(_selectedMonth.year, _selectedMonth.month + 1, 0);
+
+  void _selectMonth(DateTime month) {
+    setState(() {
+      _selectedMonth = DateTime(month.year, month.month);
+      _from = null;
+      _to = null;
+    });
+    _loadExpenses(reset: true);
+  }
+
+  List<DateTime> _monthChoices() {
+    final now = DateTime.now();
+    final currentMonth = DateTime(now.year, now.month);
+    final firstMonth = DateTime(currentMonth.year, currentMonth.month - 12);
+    final monthCount = (currentMonth.year - firstMonth.year) * 12 + currentMonth.month - firstMonth.month;
+    return [for (var offset = 0; offset <= monthCount; offset++) DateTime(firstMonth.year, firstMonth.month + offset)];
+  }
+
+  String _monthTabLabel(DateTime month) {
+    final now = DateTime.now();
+    final current = DateTime(now.year, now.month);
+    final difference = (month.year - current.year) * 12 + month.month - current.month;
+    if (difference == -1) return 'THÁNG TRƯỚC';
+    if (difference == 0) return 'THÁNG NÀY';
+    return '${month.month.toString().padLeft(2, '0')}/${month.year}';
+  }
+
+  Widget _buildMonthSelector() => SingleChildScrollView(
+    scrollDirection: Axis.horizontal,
+    child: Row(
+      children: [
+        for (final month in _monthChoices())
+          InkWell(
+            onTap: () => _selectMonth(month),
+            child: Container(
+              padding: const EdgeInsets.symmetric(horizontal: 12, vertical: 13),
+              decoration: BoxDecoration(
+                border: Border(
+                  bottom: BorderSide(
+                    color: _sameMonth(month, _selectedMonth) ? AppColors.primary : Colors.transparent,
+                    width: 3,
+                  ),
+                ),
+              ),
+              child: Text(
+                _monthTabLabel(month),
+                style: TextStyle(
+                  fontFamily: AppFonts.mono,
+                  fontSize: 11,
+                  fontWeight: _sameMonth(month, _selectedMonth) ? FontWeight.w700 : FontWeight.normal,
+                  color: _sameMonth(month, _selectedMonth) ? AppColors.textPrimary : AppColors.textSecondary,
+                ),
+              ),
+            ),
+          ),
+      ],
+    ),
+  );
+
+  static bool _sameMonth(DateTime a, DateTime b) => a.year == b.year && a.month == b.month;
+
   Future<void> _loadExpenses({bool reset = false}) async {
     if (!reset && (_loadingMore || _loading)) return;
     final requestVersion = ++_requestVersion;
@@ -74,6 +173,7 @@ class _ExpenseListScreenState extends State<ExpenseListScreen> {
         _loading = true;
         _loadingMore = false;
         _page = 1;
+        _summaryExpenses = const [];
         _error = null;
       } else {
         _loadingMore = true;
@@ -85,8 +185,8 @@ class _ExpenseListScreenState extends State<ExpenseListScreen> {
         query: query,
         categoryId: _categoryId,
         status: _status,
-        from: _from,
-        to: _to,
+        from: _from ?? _monthStart,
+        to: _to ?? _monthEnd,
       );
       if (!mounted || requestVersion != _requestVersion) return;
       setState(() {
@@ -95,6 +195,7 @@ class _ExpenseListScreenState extends State<ExpenseListScreen> {
         _page = result.page;
         _hasNext = result.hasNext;
       });
+      if (reset) unawaited(_loadSummaryExpenses(requestVersion, query));
       if (_expenses.any((expense) => expense.isPending)) {
         _pendingTimer ??= Timer.periodic(const Duration(seconds: 5), (_) {
           if (mounted && !_loading && !_loadingMore && _expenses.any((expense) => expense.isPending)) {
@@ -117,6 +218,35 @@ class _ExpenseListScreenState extends State<ExpenseListScreen> {
           _loading = false;
           _loadingMore = false;
         });
+      }
+    }
+  }
+
+  Future<void> _loadSummaryExpenses(int requestVersion, String query) async {
+    try {
+      final all = <ExpenseEntry>[];
+      var page = 1;
+      var hasNext = true;
+      while (hasNext) {
+        final result = await _service.listExpenses(
+          page: page,
+          query: query,
+          categoryId: _categoryId,
+          status: _status,
+          from: _from ?? _monthStart,
+          to: _to ?? _monthEnd,
+        );
+        all.addAll(result.items);
+        hasNext = result.hasNext;
+        page++;
+      }
+      if (mounted && requestVersion == _requestVersion) {
+        setState(() => _summaryExpenses = all);
+      }
+    } catch (_) {
+      // Keep the summary based on currently loaded rows if pagination fails.
+      if (mounted && requestVersion == _requestVersion) {
+        setState(() => _summaryExpenses = _expenses);
       }
     }
   }
@@ -145,9 +275,11 @@ class _ExpenseListScreenState extends State<ExpenseListScreen> {
   }
 
   Future<void> _openDetail(ExpenseEntry expense) async {
-    final changed = await Navigator.of(context).push<bool>(MaterialPageRoute(
-      builder: (_) => ExpenseDetailScreen(expense: expense, expenseService: _service),
-    ));
+    final changed = await Navigator.of(context).push<bool>(
+      MaterialPageRoute(
+        builder: (_) => ExpenseDetailScreen(expense: expense, expenseService: _service),
+      ),
+    );
     if (changed == true && mounted) await _loadExpenses(reset: true);
   }
 
@@ -209,6 +341,428 @@ class _ExpenseListScreenState extends State<ExpenseListScreen> {
   String _money(int amount) =>
       '${amount.round().toString().replaceAllMapped(RegExp(r'\B(?=(\d{3})+(?!\d))'), (_) => '.')} đ';
 
+  List<WalletIncomeRecord> _visibleIncomes() {
+    if (_flowType == 'expense' || (_flowType == 'all' && (_status != null || _categoryId != null))) {
+      return const [];
+    }
+    final from = _from ?? _monthStart;
+    final to = _to ?? _monthEnd;
+    final fromDay = DateTime(from.year, from.month, from.day);
+    final toDay = DateTime(to.year, to.month, to.day);
+    final query = _searchController.text.trim().toLowerCase();
+    return _incomes.where((income) {
+      final day = DateTime(income.createdAt.year, income.createdAt.month, income.createdAt.day);
+      final inRange = !day.isBefore(fromDay) && !day.isAfter(toDay);
+      final matchesQuery = query.isEmpty || income.description.toLowerCase().contains(query);
+      return inRange && matchesQuery;
+    }).toList();
+  }
+
+  List<WalletOpeningRecord> _visibleOpeningBalances() {
+    if (_flowType == 'expense' || (_flowType == 'all' && (_status != null || _categoryId != null))) {
+      return const [];
+    }
+    final from = _from ?? _monthStart;
+    final to = _to ?? _monthEnd;
+    final fromDay = DateTime(from.year, from.month, from.day);
+    final toDay = DateTime(to.year, to.month, to.day);
+    final query = _searchController.text.trim().toLowerCase();
+    return _openingBalances.where((opening) {
+      final day = DateTime(opening.createdAt.year, opening.createdAt.month, opening.createdAt.day);
+      final inRange = !day.isBefore(fromDay) && !day.isAfter(toDay);
+      final matchesQuery = query.isEmpty || opening.walletName.toLowerCase().contains(query);
+      return inRange && matchesQuery;
+    }).toList();
+  }
+
+  Map<DateTime, List<_DayTransaction>> _groupTransactions(
+    List<WalletIncomeRecord> incomes,
+    List<WalletOpeningRecord> openings,
+  ) {
+    final groups = <DateTime, List<_DayTransaction>>{};
+    for (final expense in _flowType == 'income' ? const <ExpenseEntry>[] : _expenses) {
+      final date = DateTime(expense.spentAt.year, expense.spentAt.month, expense.spentAt.day);
+      groups
+          .putIfAbsent(date, () => [])
+          .add(_DayTransaction(occurredAt: expense.spentAt, amount: expense.amount, expense: expense));
+    }
+    for (final income in incomes) {
+      final date = DateTime(income.createdAt.year, income.createdAt.month, income.createdAt.day);
+      groups
+          .putIfAbsent(date, () => [])
+          .add(_DayTransaction(occurredAt: income.createdAt, amount: income.amount, income: income));
+    }
+    for (final opening in openings) {
+      final date = DateTime(opening.createdAt.year, opening.createdAt.month, opening.createdAt.day);
+      groups
+          .putIfAbsent(date, () => [])
+          .add(_DayTransaction(occurredAt: opening.createdAt, amount: opening.amount, opening: opening));
+    }
+    for (final rows in groups.values) {
+      rows.sort((a, b) => b.occurredAt.compareTo(a.occurredAt));
+    }
+    return groups;
+  }
+
+  String _dayHeading(DateTime date) {
+    final now = DateTime.now();
+    final today = DateTime(now.year, now.month, now.day);
+    final difference = today.difference(date).inDays;
+    if (difference == 0) return 'Hôm nay';
+    if (difference == 1) return 'Hôm qua';
+    return const ['', 'Thứ Hai', 'Thứ Ba', 'Thứ Tư', 'Thứ Năm', 'Thứ Sáu', 'Thứ Bảy', 'Chủ nhật'][date.weekday];
+  }
+
+  Widget _buildDayHeader(DateTime date, List<_DayTransaction> rows) {
+    final income = rows
+        .where((row) => row.income != null || row.opening != null)
+        .fold<int>(0, (sum, row) => sum + row.amount);
+    final expense = rows
+        .where((row) => row.expense?.status == 'completed')
+        .fold<int>(0, (sum, row) => sum + row.amount);
+    final net = income - expense;
+    return Padding(
+      padding: const EdgeInsets.fromLTRB(2, 13, 2, 7),
+      child: Row(
+        children: [
+          SizedBox(
+            width: 42,
+            child: Text(
+              '${date.day}',
+              style: const TextStyle(fontFamily: AppFonts.mono, fontSize: 25, fontWeight: FontWeight.w600),
+            ),
+          ),
+          Expanded(
+            child: Column(
+              crossAxisAlignment: CrossAxisAlignment.start,
+              children: [
+                Text(_dayHeading(date), style: const TextStyle(fontSize: 11, fontWeight: FontWeight.w600)),
+                Text(
+                  'tháng ${date.month} ${date.year}',
+                  style: const TextStyle(fontSize: 10, color: AppColors.textSecondary),
+                ),
+              ],
+            ),
+          ),
+          Column(
+            crossAxisAlignment: CrossAxisAlignment.end,
+            children: [
+              Text(
+                '${net < 0 ? '-' : ''}${_money(net.abs())}',
+                style: TextStyle(
+                  fontFamily: AppFonts.mono,
+                  fontSize: 11,
+                  fontWeight: FontWeight.w700,
+                  color: net < 0 ? AppColors.primary : AppColors.textPrimary,
+                ),
+              ),
+              if (income > 0)
+                Text(
+                  '+${_money(income)}',
+                  style: const TextStyle(fontFamily: AppFonts.mono, fontSize: 8, color: Color(0xFF39804D)),
+                ),
+              if (expense > 0)
+                Text(
+                  '-${_money(expense)}',
+                  style: const TextStyle(fontFamily: AppFonts.mono, fontSize: 8, color: AppColors.primary),
+                ),
+            ],
+          ),
+        ],
+      ),
+    );
+  }
+
+  Widget _buildTransactionOverview(List<WalletIncomeRecord> incomes, List<WalletOpeningRecord> openings) {
+    final incomeTotal =
+        incomes.fold<int>(0, (sum, row) => sum + row.amount) + openings.fold<int>(0, (sum, row) => sum + row.amount);
+    final expenseTotal = (_flowType == 'income' ? const <ExpenseEntry>[] : _summaryExpenses)
+        .where((expense) => expense.status == 'completed')
+        .fold<int>(0, (sum, expense) => sum + expense.amount);
+    final net = incomeTotal - expenseTotal;
+
+    Widget summaryLine(String label, String amount, Color color, {bool bold = false}) => Padding(
+      padding: const EdgeInsets.symmetric(vertical: 4),
+      child: Row(
+        children: [
+          Expanded(
+            child: Text(
+              label,
+              style: TextStyle(
+                fontSize: 13,
+                color: bold ? AppColors.textPrimary : AppColors.textSecondary,
+                fontWeight: bold ? FontWeight.w700 : FontWeight.w400,
+              ),
+            ),
+          ),
+          Text(
+            amount,
+            style: TextStyle(fontFamily: AppFonts.mono, fontSize: 13, color: color, fontWeight: FontWeight.w700),
+          ),
+        ],
+      ),
+    );
+
+    return Container(
+      margin: const EdgeInsets.only(bottom: 12),
+      padding: const EdgeInsets.fromLTRB(14, 14, 14, 12),
+      decoration: BoxDecoration(
+        color: AppColors.paper,
+        borderRadius: BorderRadius.circular(14),
+        border: Border.all(color: AppColors.cardBorder),
+        boxShadow: AppTheme.cardShadow,
+      ),
+      child: Column(
+        children: [
+          const Text('Số dư ví', style: TextStyle(fontSize: 12, color: AppColors.textSecondary)),
+          const SizedBox(height: 3),
+          Text(
+            _money(_totalWalletBalance),
+            style: const TextStyle(
+              fontFamily: AppFonts.mono,
+              fontSize: 19,
+              fontWeight: FontWeight.w700,
+              color: AppColors.textPrimary,
+            ),
+          ),
+          const SizedBox(height: 5),
+          _buildMonthSelector(),
+          const Divider(height: 1, color: AppColors.line),
+          const SizedBox(height: 8),
+          summaryLine('Tiền vào', '+${_money(incomeTotal)}', const Color(0xFF39804D)),
+          summaryLine('Tiền ra', '-${_money(expenseTotal)}', AppColors.primary),
+          const Divider(height: 12, color: AppColors.line, indent: 0, endIndent: 0),
+          summaryLine(
+            'Chênh lệch',
+            '${net < 0 ? '-' : ''}${_money(net.abs())}',
+            net < 0 ? AppColors.primary : AppColors.textPrimary,
+            bold: true,
+          ),
+        ],
+      ),
+    );
+  }
+
+  Widget _buildIncomeCard(WalletIncomeRecord income) => Card(
+    color: AppColors.paper,
+    margin: const EdgeInsets.only(bottom: 9),
+    child: Padding(
+      padding: const EdgeInsets.fromLTRB(13, 13, 8, 7),
+      child: Column(
+        children: [
+          InkWell(
+            borderRadius: BorderRadius.circular(10),
+            onTap: () => _openIncomeDetail(income: income),
+            child: Row(
+              children: [
+                const CircleAvatar(
+                  backgroundColor: Color(0xFFE5F0E8),
+                  child: Icon(Icons.savings_outlined, color: Color(0xFF39804D)),
+                ),
+                const SizedBox(width: 11),
+                Expanded(
+                  child: Column(
+                    crossAxisAlignment: CrossAxisAlignment.start,
+                    children: [
+                      Text(
+                        income.description.trim().isEmpty ? 'Khoản thu' : income.description,
+                        maxLines: 1,
+                        overflow: TextOverflow.ellipsis,
+                        style: const TextStyle(fontWeight: FontWeight.w700, color: AppColors.textPrimary),
+                      ),
+                      const Text('Khoản thu', style: TextStyle(fontSize: 12, color: AppColors.textSecondary)),
+                    ],
+                  ),
+                ),
+                Text(
+                  '+${_money(income.amount)}',
+                  style: const TextStyle(fontWeight: FontWeight.w700, color: Color(0xFF39804D)),
+                ),
+              ],
+            ),
+          ),
+          Align(
+            child: Row(
+              children: [
+                const SizedBox(width: 49),
+                _incomeStatusBadge(),
+                const Spacer(),
+                IconButton(
+                  visualDensity: VisualDensity.compact,
+                  constraints: const BoxConstraints.tightFor(width: 32, height: 32),
+                  padding: EdgeInsets.zero,
+                  tooltip: 'Sửa khoản thu',
+                  onPressed: () => _openIncomeDetail(income: income, startEditing: true),
+                  icon: const Icon(Icons.edit_outlined, size: 18),
+                ),
+                IconButton(
+                  visualDensity: VisualDensity.compact,
+                  constraints: const BoxConstraints.tightFor(width: 32, height: 32),
+                  padding: EdgeInsets.zero,
+                  tooltip: 'Xóa khoản thu',
+                  onPressed: () => _deleteIncome(income),
+                  icon: const Icon(Icons.delete_outline, size: 18),
+                ),
+              ],
+            ),
+          ),
+        ],
+      ),
+    ),
+  );
+
+  Widget _buildOpeningCard(WalletOpeningRecord opening) => Card(
+    color: AppColors.paper,
+    margin: const EdgeInsets.only(bottom: 9),
+    child: Padding(
+      padding: const EdgeInsets.fromLTRB(13, 13, 8, 7),
+      child: Column(
+        children: [
+          InkWell(
+            borderRadius: BorderRadius.circular(10),
+            onTap: () => _openIncomeDetail(opening: opening),
+            child: Row(
+              children: [
+                const CircleAvatar(
+                  backgroundColor: Color(0xFFFFF0DF),
+                  child: Icon(Icons.account_balance_wallet_outlined, color: Color(0xFFA96D00)),
+                ),
+                const SizedBox(width: 11),
+                Expanded(
+                  child: Column(
+                    crossAxisAlignment: CrossAxisAlignment.start,
+                    children: [
+                      Text(
+                        opening.walletName,
+                        maxLines: 1,
+                        overflow: TextOverflow.ellipsis,
+                        style: const TextStyle(fontWeight: FontWeight.w700, color: AppColors.textPrimary),
+                      ),
+                      const Text('Số dư ban đầu', style: TextStyle(fontSize: 12, color: AppColors.textSecondary)),
+                    ],
+                  ),
+                ),
+                Text(
+                  '+${_money(opening.amount)}',
+                  style: const TextStyle(fontWeight: FontWeight.w700, color: Color(0xFF39804D)),
+                ),
+              ],
+            ),
+          ),
+          Align(
+            child: Row(
+              children: [
+                const SizedBox(width: 49),
+                _incomeStatusBadge(),
+                const Spacer(),
+                IconButton(
+                  visualDensity: VisualDensity.compact,
+                  constraints: const BoxConstraints.tightFor(width: 32, height: 32),
+                  padding: EdgeInsets.zero,
+                  tooltip: 'Sửa số dư ban đầu',
+                  onPressed: () => _openIncomeDetail(opening: opening, startEditing: true),
+                  icon: const Icon(Icons.edit_outlined, size: 18),
+                ),
+                IconButton(
+                  visualDensity: VisualDensity.compact,
+                  constraints: const BoxConstraints.tightFor(width: 32, height: 32),
+                  padding: EdgeInsets.zero,
+                  tooltip: 'Xóa số dư ban đầu',
+                  onPressed: () => _deleteOpening(opening),
+                  icon: const Icon(Icons.delete_outline, size: 18),
+                ),
+              ],
+            ),
+          ),
+        ],
+      ),
+    ),
+  );
+
+  Widget _incomeStatusBadge() => Container(
+    padding: const EdgeInsets.symmetric(horizontal: 7, vertical: 3),
+    decoration: BoxDecoration(
+      color: const Color(0xFF377657).withValues(alpha: 0.1),
+      borderRadius: BorderRadius.circular(20),
+    ),
+    child: const Text(
+      'ĐÃ GHI NHẬN',
+      style: TextStyle(fontSize: 9, fontWeight: FontWeight.bold, color: Color(0xFF377657)),
+    ),
+  );
+
+  Future<void> _deleteOpening(WalletOpeningRecord opening) async {
+    final confirmed = await showDialog<bool>(
+      context: context,
+      builder: (context) => AlertDialog(
+        title: const Text('Xóa số dư ban đầu?'),
+        content: const Text('Giao dịch sẽ biến mất khỏi danh sách. Ví vẫn được giữ lại và số dư hiện tại sẽ về 0đ.'),
+        actions: [
+          TextButton(onPressed: () => Navigator.pop(context, false), child: const Text('Giữ lại')),
+          FilledButton(onPressed: () => Navigator.pop(context, true), child: const Text('Xóa')),
+        ],
+      ),
+    );
+    if (confirmed != true) return;
+    try {
+      await _walletService.deleteOpeningBalance(walletId: opening.walletId, entryId: opening.id);
+      if (!mounted) return;
+      ScaffoldMessenger.of(context)
+          .showSnackBar(const SnackBar(content: Text('Đã xóa giao dịch số dư ban đầu; ví được giữ lại với số dư 0đ.')));
+      await _refreshTransactions();
+    } on ApiException catch (error) {
+      if (mounted) ScaffoldMessenger.of(context).showSnackBar(SnackBar(content: Text(error.message)));
+    } catch (_) {
+      if (mounted) {
+        ScaffoldMessenger.of(context)
+            .showSnackBar(const SnackBar(content: Text('Không xóa được giao dịch. Vui lòng thử lại.')));
+      }
+    }
+  }
+
+  Future<void> _openIncomeDetail({
+    WalletIncomeRecord? income,
+    WalletOpeningRecord? opening,
+    bool startEditing = false,
+  }) async {
+    final changed = await Navigator.of(context).push<bool>(
+      MaterialPageRoute(
+        builder: (_) =>
+            IncomeDetailScreen(service: _walletService, income: income, opening: opening, startEditing: startEditing),
+      ),
+    );
+    if (changed == true && mounted) await _refreshTransactions();
+  }
+
+  Future<void> _deleteIncome(WalletIncomeRecord income) async {
+    final confirmed = await showDialog<bool>(
+      context: context,
+      builder: (context) => AlertDialog(
+        title: const Text('Xóa khoản thu?'),
+        content: Text('Số tiền ${_money(income.amount)} sẽ bị trừ khỏi ví đã nhận khoản thu.'),
+        actions: [
+          TextButton(onPressed: () => Navigator.pop(context, false), child: const Text('Giữ lại')),
+          FilledButton(onPressed: () => Navigator.pop(context, true), child: const Text('Xóa')),
+        ],
+      ),
+    );
+    if (confirmed != true) return;
+    try {
+      await _walletService.deleteIncome(income.id);
+      if (!mounted) return;
+      ScaffoldMessenger.of(context)
+          .showSnackBar(const SnackBar(content: Text('Đã xóa khoản thu và trừ tiền khỏi ví.')));
+      await _refreshTransactions();
+    } on ApiException catch (error) {
+      if (mounted) ScaffoldMessenger.of(context).showSnackBar(SnackBar(content: Text(error.message)));
+    } catch (_) {
+      if (mounted) {
+        ScaffoldMessenger.of(context)
+            .showSnackBar(const SnackBar(content: Text('Không xóa được khoản thu. Vui lòng thử lại.')));
+      }
+    }
+  }
+
   String _statusText(ExpenseEntry expense) {
     if (expense.pendingAction == 'update') return 'ĐANG SỬA';
     if (expense.pendingAction == 'delete') return 'ĐANG XÓA';
@@ -230,8 +784,13 @@ class _ExpenseListScreenState extends State<ExpenseListScreen> {
   }
 
   void _onNavigationTap(int index) {
-    if (index == 1 || index == 3) {
-      setState(() => _showStatistics = index == 3);
+    if (index == 1) {
+      setState(() => _showStatistics = false);
+      _refreshTransactions();
+      return;
+    }
+    if (index == 3) {
+      setState(() => _showStatistics = true);
       return;
     }
     if (index == 0) {
@@ -242,6 +801,17 @@ class _ExpenseListScreenState extends State<ExpenseListScreen> {
       Navigator.of(context).popUntil((route) => route.isFirst);
       Navigator.of(context).push(MaterialPageRoute(builder: (_) => const ProfileScreen()));
     }
+  }
+
+  void _selectFlowType(String value) {
+    setState(() {
+      _flowType = value;
+      if (value != 'all') {
+        _status = null;
+        _categoryId = null;
+      }
+    });
+    _loadExpenses(reset: true);
   }
 
   Widget _buildBottomNavigation() => Container(
@@ -308,14 +878,21 @@ class _ExpenseListScreenState extends State<ExpenseListScreen> {
 
   @override
   Widget build(BuildContext context) {
+    final incomeRows = _visibleIncomes();
+    final openingRows = _visibleOpeningBalances();
+    final groups = _groupTransactions(incomeRows, openingRows);
+    final dates = groups.keys.toList()..sort((a, b) => b.compareTo(a));
+    final transactionCount = switch (_flowType) {
+      'income' => incomeRows.length + openingRows.length,
+      'expense' => _count,
+      _ => _count + incomeRows.length + openingRows.length,
+    };
     return Scaffold(
       appBar: AppBar(
-        title: Text(_showStatistics ? 'Thống kê' : 'Khoản chi'),
+        title: Text(_showStatistics ? 'Thống kê' : 'Giao dịch'),
         actions: _showStatistics
             ? const []
-            : [
-                IconButton(onPressed: () => _loadExpenses(reset: true), tooltip: 'Tải lại', icon: const Icon(Icons.refresh)),
-              ],
+            : [IconButton(onPressed: _refreshTransactions, tooltip: 'Tải lại', icon: const Icon(Icons.refresh))],
       ),
       floatingActionButton: _showStatistics
           ? null
@@ -330,85 +907,96 @@ class _ExpenseListScreenState extends State<ExpenseListScreen> {
       body: _showStatistics
           ? const StatisticsScreen()
           : RefreshIndicator(
-        onRefresh: () => _loadExpenses(reset: true),
-        child: ListView(
-          padding: const EdgeInsets.fromLTRB(16, 12, 16, 100),
-          children: [
-            TextField(
-              controller: _searchController,
-              textInputAction: TextInputAction.search,
-              onChanged: _onSearchChanged,
-              onSubmitted: (_) => _submitSearch(),
-              decoration: InputDecoration(
-                hintText: 'Tìm cửa hàng hoặc ghi chú',
-                prefixIcon: const Icon(Icons.search),
-                suffixIcon: Row(
-                  mainAxisSize: MainAxisSize.min,
-                  children: [
-                    if (_searchController.text.isNotEmpty)
-                      IconButton(
-                        tooltip: 'Xóa tìm kiếm',
-                        onPressed: () => _searchController.clear(),
-                        icon: const Icon(Icons.close),
+              onRefresh: _refreshTransactions,
+              child: ListView(
+                padding: const EdgeInsets.fromLTRB(16, 12, 16, 100),
+                children: [
+                  _buildTransactionOverview(incomeRows, openingRows),
+                  const SizedBox(height: 8),
+                  TextField(
+                    controller: _searchController,
+                    textInputAction: TextInputAction.search,
+                    onChanged: _onSearchChanged,
+                    onSubmitted: (_) => _submitSearch(),
+                    decoration: InputDecoration(
+                      hintText: 'Tìm cửa hàng hoặc ghi chú',
+                      prefixIcon: const Icon(Icons.search),
+                      suffixIcon: Row(
+                        mainAxisSize: MainAxisSize.min,
+                        children: [
+                          if (_searchController.text.isNotEmpty)
+                            IconButton(
+                              tooltip: 'Xóa tìm kiếm',
+                              onPressed: () => _searchController.clear(),
+                              icon: const Icon(Icons.close),
+                            ),
+                          IconButton(onPressed: _chooseDateRange, icon: const Icon(Icons.calendar_month_outlined)),
+                        ],
                       ),
-                    IconButton(onPressed: _chooseDateRange, icon: const Icon(Icons.calendar_month_outlined)),
-                  ],
-                ),
-                filled: true,
-                fillColor: AppColors.paper,
-                border: OutlineInputBorder(borderRadius: BorderRadius.circular(10), borderSide: BorderSide.none),
-              ),
-            ),
-            const SizedBox(height: 12),
-            _buildFilters(),
-            const SizedBox(height: 14),
-            if (_from != null && _to != null)
-              Align(
-                alignment: Alignment.centerLeft,
-                child: InputChip(
-                  label: Text('${_from!.day}/${_from!.month} – ${_to!.day}/${_to!.month}'),
-                  onDeleted: () {
-                    setState(() {
-                      _from = null;
-                      _to = null;
-                    });
-                    _loadExpenses(reset: true);
-                  },
-                ),
-              ),
-            if (_loading && _expenses.isEmpty)
-              const Padding(
-                padding: EdgeInsets.only(top: 72),
-                child: Center(child: CircularProgressIndicator()),
-              )
-            else if (_error != null && _expenses.isEmpty)
-              _buildError()
-            else if (_expenses.isEmpty)
-              _buildEmpty()
-            else ...[
-              Padding(
-                padding: const EdgeInsets.symmetric(vertical: 6),
-                child: Text('$_count khoản chi', style: AppTheme.monoLabel),
-              ),
-              ..._expenses.map(_buildExpenseCard),
-              if (_hasNext)
-                Padding(
-                  padding: const EdgeInsets.only(top: 10),
-                  child: OutlinedButton(
-                    onPressed: _loadingMore ? null : () => _loadExpenses(),
-                    child: _loadingMore
-                        ? const SizedBox(width: 20, height: 20, child: CircularProgressIndicator(strokeWidth: 2))
-                        : const Text('Tải thêm'),
+                      filled: true,
+                      fillColor: AppColors.paper,
+                      border: OutlineInputBorder(borderRadius: BorderRadius.circular(10), borderSide: BorderSide.none),
+                    ),
                   ),
-                ),
-              if (_error != null)
-                Padding(
-                  padding: const EdgeInsets.only(top: 8),
-                  child: Text(_error!, style: const TextStyle(color: AppColors.ink)),
-                ),
-            ],
-          ],
-        ),
+                  const SizedBox(height: 12),
+                  _buildFilters(),
+                  const SizedBox(height: 14),
+                  if (_from != null && _to != null)
+                    Align(
+                      alignment: Alignment.centerLeft,
+                      child: InputChip(
+                        label: Text('${_from!.day}/${_from!.month} – ${_to!.day}/${_to!.month}'),
+                        onDeleted: () {
+                          setState(() {
+                            _from = null;
+                            _to = null;
+                          });
+                          _loadExpenses(reset: true);
+                        },
+                      ),
+                    ),
+                  if (_loading && _expenses.isEmpty && _loadingIncomes)
+                    const Padding(
+                      padding: EdgeInsets.only(top: 72),
+                      child: Center(child: CircularProgressIndicator()),
+                    )
+                  else if (_error != null && _expenses.isEmpty && incomeRows.isEmpty && !_loadingIncomes)
+                    _buildError()
+                  else if (transactionCount == 0 && !_loadingIncomes)
+                    _buildEmpty()
+                  else ...[
+                    Padding(
+                      padding: const EdgeInsets.symmetric(vertical: 6),
+                      child: Text('$transactionCount giao dịch', style: AppTheme.monoLabel),
+                    ),
+                    for (final date in dates) ...[
+                      _buildDayHeader(date, groups[date]!),
+                      for (final row in groups[date]!)
+                        if (row.expense != null)
+                          _buildExpenseCard(row.expense!, showDate: false)
+                        else if (row.income != null)
+                          _buildIncomeCard(row.income!)
+                        else if (row.opening != null)
+                          _buildOpeningCard(row.opening!),
+                    ],
+                    if (_hasNext)
+                      Padding(
+                        padding: const EdgeInsets.only(top: 10),
+                        child: OutlinedButton(
+                          onPressed: _loadingMore ? null : () => _loadExpenses(),
+                          child: _loadingMore
+                              ? const SizedBox(width: 20, height: 20, child: CircularProgressIndicator(strokeWidth: 2))
+                              : const Text('Tải thêm'),
+                        ),
+                      ),
+                    if (_error != null)
+                      Padding(
+                        padding: const EdgeInsets.only(top: 8),
+                        child: Text(_error!, style: const TextStyle(color: AppColors.ink)),
+                      ),
+                  ],
+                ],
+              ),
             ),
     );
   }
@@ -417,57 +1005,55 @@ class _ExpenseListScreenState extends State<ExpenseListScreen> {
     spacing: 8,
     runSpacing: 4,
     children: [
-      FilterChip(
-        label: const Text('Tất cả'),
-        selected: _status == null && _categoryId == null,
-        onSelected: (_) {
-          setState(() {
-            _status = null;
-            _categoryId = null;
-          });
-          _loadExpenses(reset: true);
-        },
-      ),
-      ...[
-        ('pending', 'Đang xử lý'),
-        ('completed', 'Đã ghi nhận'),
-        ('cancel_pending', 'Đang hủy'),
-        ('rejected', 'Bị từ chối'),
-      ].map(
-        (option) => FilterChip(
+      for (final option in const [('all', 'Tất cả giao dịch'), ('income', 'Tiền vào'), ('expense', 'Tiền ra')])
+        FilterChip(
+          avatar: option.$1 == 'income'
+              ? const Icon(Icons.south_west, size: 15, color: Color(0xFF39804D))
+              : option.$1 == 'expense'
+              ? const Icon(Icons.north_east, size: 15, color: AppColors.primary)
+              : null,
           label: Text(option.$2),
-          selected: _status == option.$1,
-          onSelected: (_) {
-            setState(() => _status = _status == option.$1 ? null : option.$1);
-            _loadExpenses(reset: true);
-          },
+          selected: _flowType == option.$1,
+          onSelected: (_) => _selectFlowType(option.$1),
         ),
-      ),
-      if (_categories.isNotEmpty)
-        PopupMenuButton<int?>(
-          tooltip: 'Lọc danh mục',
-          initialValue: _categoryId,
-          onSelected: (value) {
-            setState(() => _categoryId = value);
-            _loadExpenses(reset: true);
-          },
-          itemBuilder: (context) => [
-            const PopupMenuItem(value: null, child: Text('Mọi danh mục')),
-            ..._categories.map((category) => PopupMenuItem(value: category.id, child: Text(category.name))),
-          ],
-          child: Chip(
-            avatar: const Icon(Icons.tune, size: 16),
-            label: Text(
-              _categoryId == null
-                  ? 'Danh mục'
-                  : _categories.where((item) => item.id == _categoryId).firstOrNull?.name ?? 'Danh mục',
-            ),
+      const SizedBox(width: 4),
+      if (_flowType != 'income') ...[
+        ...[('completed', 'Đã ghi nhận'), ('rejected', 'Bị từ chối')].map(
+          (option) => FilterChip(
+            label: Text(option.$2),
+            selected: _status == option.$1,
+            onSelected: (_) {
+              setState(() => _status = _status == option.$1 ? null : option.$1);
+              _loadExpenses(reset: true);
+            },
           ),
         ),
+        if (_categories.isNotEmpty)
+          PopupMenuButton<int?>(
+            tooltip: 'Lọc danh mục',
+            initialValue: _categoryId,
+            onSelected: (value) {
+              setState(() => _categoryId = value);
+              _loadExpenses(reset: true);
+            },
+            itemBuilder: (context) => [
+              const PopupMenuItem(value: null, child: Text('Mọi danh mục')),
+              ..._categories.map((category) => PopupMenuItem(value: category.id, child: Text(category.name))),
+            ],
+            child: Chip(
+              avatar: const Icon(Icons.tune, size: 16),
+              label: Text(
+                _categoryId == null
+                    ? 'Danh mục'
+                    : _categories.where((item) => item.id == _categoryId).firstOrNull?.name ?? 'Danh mục',
+              ),
+            ),
+          ),
+      ],
     ],
   );
 
-  Widget _buildExpenseCard(ExpenseEntry expense) => Card(
+  Widget _buildExpenseCard(ExpenseEntry expense, {bool showDate = true}) => Card(
     color: AppColors.paper,
     margin: const EdgeInsets.only(bottom: 9),
     child: InkWell(
@@ -476,107 +1062,110 @@ class _ExpenseListScreenState extends State<ExpenseListScreen> {
       child: Padding(
         padding: const EdgeInsets.fromLTRB(13, 12, 8, 10),
         child: Column(
-        children: [
-          Row(
-            children: [
-              CircleAvatar(
-                backgroundColor: _categoryColor(expense.categoryName).withValues(alpha: 0.12),
-                child: Icon(_categoryIcon(expense.categoryName), color: _categoryColor(expense.categoryName)),
-              ),
-              const SizedBox(width: 11),
-              Expanded(
-                child: Column(
-                  crossAxisAlignment: CrossAxisAlignment.start,
-                  children: [
-                    Text(
-                      expense.merchant.isEmpty ? expense.categoryName : expense.merchant,
-                      maxLines: 1,
-                      overflow: TextOverflow.ellipsis,
-                      style: const TextStyle(fontWeight: FontWeight.w700, color: AppColors.textPrimary),
-                    ),
-                    Text(
-                      '${expense.categoryName} · ${expense.spentAt.day}/${expense.spentAt.month}/${expense.spentAt.year}',
-                      style: const TextStyle(fontSize: 12, color: AppColors.textSecondary),
-                    ),
-                  ],
+          children: [
+            Row(
+              children: [
+                CircleAvatar(
+                  backgroundColor: _categoryColor(expense.categoryName).withValues(alpha: 0.12),
+                  child: Icon(_categoryIcon(expense.categoryName), color: _categoryColor(expense.categoryName)),
                 ),
-              ),
-              Text(
-                '-${_money(expense.amount)}',
-                style: const TextStyle(fontWeight: FontWeight.w700, color: AppColors.ink),
-              ),
-            ],
-          ),
-          if (expense.note.isNotEmpty)
-            Align(
-              alignment: Alignment.centerLeft,
-              child: Padding(
-                padding: const EdgeInsets.only(left: 52, top: 4),
-                child: Text(
-                  expense.note,
-                  maxLines: 2,
-                  overflow: TextOverflow.ellipsis,
-                  style: const TextStyle(fontSize: 12, color: AppColors.textSecondary),
-                ),
-              ),
-            ),
-          const SizedBox(height: 7),
-          Row(
-            children: [
-              const SizedBox(width: 52),
-              Container(
-                padding: const EdgeInsets.symmetric(horizontal: 7, vertical: 3),
-                decoration: BoxDecoration(
-                  color: _statusColor(expense).withValues(alpha: 0.1),
-                  borderRadius: BorderRadius.circular(20),
-                ),
-                child: Text(
-                  _statusText(expense),
-                  style: TextStyle(fontSize: 9, fontWeight: FontWeight.bold, color: _statusColor(expense)),
-                ),
-              ),
-              if (expense.lastOperationError.isNotEmpty && expense.rejectionReason.isEmpty)
+                const SizedBox(width: 11),
                 Expanded(
-                  child: Padding(
-                    padding: const EdgeInsets.only(left: 7),
-                    child: Text(
-                      expense.lastOperationError,
-                      maxLines: 1,
-                      overflow: TextOverflow.ellipsis,
-                      style: const TextStyle(fontSize: 10, color: AppColors.ink),
-                    ),
+                  child: Column(
+                    crossAxisAlignment: CrossAxisAlignment.start,
+                    children: [
+                      Text(
+                        expense.merchant.isEmpty ? expense.categoryName : expense.merchant,
+                        maxLines: 1,
+                        overflow: TextOverflow.ellipsis,
+                        style: const TextStyle(fontWeight: FontWeight.w700, color: AppColors.textPrimary),
+                      ),
+                      Text(
+                        showDate
+                            ? '${expense.categoryName} · ${expense.spentAt.day}/${expense.spentAt.month}/${expense.spentAt.year}'
+                            : expense.categoryName,
+                        style: const TextStyle(fontSize: 12, color: AppColors.textSecondary),
+                      ),
+                    ],
                   ),
                 ),
-              const Spacer(),
-              Row(
-                mainAxisSize: MainAxisSize.min,
-                children: [
-                  if (expense.isEditable)
-                    IconButton(
-                      visualDensity: VisualDensity.compact,
-                      constraints: const BoxConstraints.tightFor(width: 32, height: 32),
-                      padding: EdgeInsets.zero,
-                      tooltip: 'Sửa',
-                      onPressed: () => _openForm(expense: expense),
-                      icon: const Icon(Icons.edit_outlined, size: 18),
-                    ),
-                  if (expense.status != 'completed' || expense.isEditable || expense.pendingAction.isNotEmpty)
-                    IconButton(
-                      visualDensity: VisualDensity.compact,
-                      constraints: const BoxConstraints.tightFor(width: 32, height: 32),
-                      padding: EdgeInsets.zero,
-                      tooltip: 'Xóa',
-                      onPressed: expense.pendingAction.isEmpty ||
-                              (expense.status == 'pending' && expense.pendingAction == 'create')
-                          ? () => _delete(expense)
-                          : null,
-                      icon: const Icon(Icons.delete_outline, size: 18),
-                    ),
-                ],
+                Text(
+                  '-${_money(expense.amount)}',
+                  style: const TextStyle(fontWeight: FontWeight.w700, color: AppColors.ink),
+                ),
+              ],
+            ),
+            if (expense.note.isNotEmpty)
+              Align(
+                alignment: Alignment.centerLeft,
+                child: Padding(
+                  padding: const EdgeInsets.only(left: 52, top: 4),
+                  child: Text(
+                    expense.note,
+                    maxLines: 2,
+                    overflow: TextOverflow.ellipsis,
+                    style: const TextStyle(fontSize: 12, color: AppColors.textSecondary),
+                  ),
+                ),
               ),
-            ],
-          ),
-        ],
+            const SizedBox(height: 7),
+            Row(
+              children: [
+                const SizedBox(width: 52),
+                Container(
+                  padding: const EdgeInsets.symmetric(horizontal: 7, vertical: 3),
+                  decoration: BoxDecoration(
+                    color: _statusColor(expense).withValues(alpha: 0.1),
+                    borderRadius: BorderRadius.circular(20),
+                  ),
+                  child: Text(
+                    _statusText(expense),
+                    style: TextStyle(fontSize: 9, fontWeight: FontWeight.bold, color: _statusColor(expense)),
+                  ),
+                ),
+                if (expense.lastOperationError.isNotEmpty && expense.rejectionReason.isEmpty)
+                  Expanded(
+                    child: Padding(
+                      padding: const EdgeInsets.only(left: 7),
+                      child: Text(
+                        expense.lastOperationError,
+                        maxLines: 1,
+                        overflow: TextOverflow.ellipsis,
+                        style: const TextStyle(fontSize: 10, color: AppColors.ink),
+                      ),
+                    ),
+                  ),
+                const Spacer(),
+                Row(
+                  mainAxisSize: MainAxisSize.min,
+                  children: [
+                    if (expense.isEditable)
+                      IconButton(
+                        visualDensity: VisualDensity.compact,
+                        constraints: const BoxConstraints.tightFor(width: 32, height: 32),
+                        padding: EdgeInsets.zero,
+                        tooltip: 'Sửa',
+                        onPressed: () => _openForm(expense: expense),
+                        icon: const Icon(Icons.edit_outlined, size: 18),
+                      ),
+                    if (expense.status != 'completed' || expense.isEditable || expense.pendingAction.isNotEmpty)
+                      IconButton(
+                        visualDensity: VisualDensity.compact,
+                        constraints: const BoxConstraints.tightFor(width: 32, height: 32),
+                        padding: EdgeInsets.zero,
+                        tooltip: 'Xóa',
+                        onPressed:
+                            expense.pendingAction.isEmpty ||
+                                (expense.status == 'pending' && expense.pendingAction == 'create')
+                            ? () => _delete(expense)
+                            : null,
+                        icon: const Icon(Icons.delete_outline, size: 18),
+                      ),
+                  ],
+                ),
+              ],
+            ),
+          ],
         ),
       ),
     ),
@@ -588,7 +1177,7 @@ class _ExpenseListScreenState extends State<ExpenseListScreen> {
       children: [
         const Icon(Icons.receipt_long_outlined, size: 46, color: AppColors.textSecondary),
         const SizedBox(height: 12),
-        const Text('Chưa có khoản chi phù hợp', style: TextStyle(fontWeight: FontWeight.w600)),
+        const Text('Chưa có giao dịch phù hợp', style: TextStyle(fontWeight: FontWeight.w600)),
         const SizedBox(height: 8),
         TextButton.icon(onPressed: () => _openForm(), icon: const Icon(Icons.add), label: const Text('Thêm khoản chi')),
       ],
@@ -629,4 +1218,14 @@ class _ExpenseListScreenState extends State<ExpenseListScreen> {
     if (name.contains('Sức')) return const Color(0xFF398360);
     return const Color(0xFF7A736B);
   }
+}
+
+class _DayTransaction {
+  const _DayTransaction({required this.occurredAt, required this.amount, this.expense, this.income, this.opening});
+
+  final DateTime occurredAt;
+  final int amount;
+  final ExpenseEntry? expense;
+  final WalletIncomeRecord? income;
+  final WalletOpeningRecord? opening;
 }

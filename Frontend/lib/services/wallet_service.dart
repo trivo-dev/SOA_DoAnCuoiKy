@@ -18,6 +18,7 @@ class WalletRecord {
     this.connectionProvider = '',
     this.connectionIdentifier = '',
     this.isDemoConnection = false,
+    this.isDefault = false,
   });
   final String id;
   final String name;
@@ -28,6 +29,7 @@ class WalletRecord {
   final String connectionProvider;
   final String connectionIdentifier;
   final bool isDemoConnection;
+  final bool isDefault;
 
   factory WalletRecord.fromJson(Map<String, dynamic> json) => WalletRecord(
     id: '${json['id']}',
@@ -35,10 +37,11 @@ class WalletRecord {
     type: json['type'] as String? ?? 'Khác',
     balance: (json['balance'] as num?)?.toInt() ?? 0,
     note: json['note'] as String? ?? '',
-    createdAt: DateTime.tryParse(json['created_at'] as String? ?? ''),
+    createdAt: DateTime.tryParse(json['created_at'] as String? ?? '')?.toLocal(),
     connectionProvider: json['connection_provider'] as String? ?? '',
     connectionIdentifier: json['connection_identifier'] as String? ?? '',
     isDemoConnection: json['is_demo_connection'] as bool? ?? false,
+    isDefault: json['is_default'] as bool? ?? false,
   );
 }
 
@@ -51,6 +54,7 @@ class WalletLedgerEntry {
     required this.balanceAfter,
     required this.description,
     required this.createdAt,
+    required this.sourceKey,
   });
   final int id;
   final String walletId;
@@ -59,6 +63,7 @@ class WalletLedgerEntry {
   final int balanceAfter;
   final String description;
   final DateTime? createdAt;
+  final String sourceKey;
   factory WalletLedgerEntry.fromJson(Map<String, dynamic> json) => WalletLedgerEntry(
     id: (json['id'] as num).toInt(),
     walletId: '${json['wallet_id']}',
@@ -67,7 +72,48 @@ class WalletLedgerEntry {
     balanceAfter: (json['balance_after'] as num).toInt(),
     description: json['description'] as String? ?? '',
     createdAt: DateTime.tryParse(json['created_at'] as String? ?? ''),
+    sourceKey: json['source_key'] as String? ?? '',
   );
+}
+
+class WalletIncomeRecord {
+  const WalletIncomeRecord({
+    required this.id,
+    required this.walletId,
+    required this.amount,
+    required this.description,
+    required this.createdAt,
+  });
+
+  final int id;
+  final String walletId;
+  final int amount;
+  final String description;
+  final DateTime createdAt;
+
+  factory WalletIncomeRecord.fromJson(Map<String, dynamic> json) => WalletIncomeRecord(
+    id: (json['id'] as num).toInt(),
+    walletId: '${json['wallet_id']}',
+    amount: (json['amount'] as num).toInt(),
+    description: json['description'] as String? ?? '',
+    createdAt: DateTime.parse(json['created_at'] as String).toLocal(),
+  );
+}
+
+class WalletOpeningRecord {
+  const WalletOpeningRecord({
+    required this.id,
+    required this.walletId,
+    required this.walletName,
+    required this.amount,
+    required this.createdAt,
+  });
+
+  final int id;
+  final String walletId;
+  final String walletName;
+  final int amount;
+  final DateTime createdAt;
 }
 
 class WalletService {
@@ -111,6 +157,47 @@ class WalletService {
       throw const FormatException('Wallet list response is not an array.');
     }
     return rows.map((row) => WalletRecord.fromJson(row as Map<String, dynamic>)).toList();
+  }
+
+  Future<List<WalletIncomeRecord>> getIncomes() async {
+    final response = _decode(await _send('GET', _incomes), {200});
+    final dynamic rows = response is List
+        ? response
+        : response is Map<String, dynamic>
+        ? response['results']
+        : null;
+    if (rows is! List) throw const FormatException('Income list response is not an array.');
+    return rows.map((row) => WalletIncomeRecord.fromJson(row as Map<String, dynamic>)).toList();
+  }
+
+  Future<List<WalletOpeningRecord>> getOpeningBalances() async {
+    final wallets = await getWallets();
+    final ledgers = await Future.wait(wallets.map((wallet) => getLedger(wallet.id)));
+    final openings = <WalletOpeningRecord>[];
+    for (var index = 0; index < wallets.length; index++) {
+      final reversedOpeningIds = ledgers[index]
+          .where((entry) => entry.sourceKey.startsWith('opening-reversal:'))
+          .map((entry) => entry.sourceKey.substring('opening-reversal:'.length))
+          .toSet();
+      for (final entry in ledgers[index]) {
+        if (entry.kind != 'OPENING' ||
+            entry.amount <= 0 ||
+            entry.createdAt == null ||
+            reversedOpeningIds.contains('${entry.id}')) {
+          continue;
+        }
+        openings.add(
+          WalletOpeningRecord(
+            id: entry.id,
+            walletId: wallets[index].id,
+            walletName: wallets[index].name,
+            amount: entry.amount,
+            createdAt: (wallets[index].createdAt ?? entry.createdAt)!.toLocal(),
+          ),
+        );
+      }
+    }
+    return openings;
   }
 
   Future<int> getAccountId() async {
@@ -188,6 +275,27 @@ class WalletService {
     return data.map((row) => WalletLedgerEntry.fromJson(row as Map<String, dynamic>)).toList();
   }
 
+  Future<void> deleteOpeningBalance({required String walletId, required int entryId}) async {
+    _decode(await _send('DELETE', '$_wallets$walletId/opening-balance/$entryId/'), {204});
+  }
+
+  Future<void> updateOpeningBalance({
+    required String walletId,
+    required int entryId,
+    required String name,
+    required int amount,
+    required DateTime createdAt,
+  }) async {
+    _decode(
+      await _send(
+        'PATCH',
+        '$_wallets$walletId/opening-balance/$entryId/',
+        body: {'name': name, 'amount': amount, 'created_at': createdAt.toIso8601String()},
+      ),
+      {200},
+    );
+  }
+
   Future<void> addIncome({
     required String walletId,
     required int amount,
@@ -209,6 +317,33 @@ class WalletService {
     );
   }
 
+  Future<WalletIncomeRecord> updateIncome({
+    required int id,
+    String? walletId,
+    int? amount,
+    String? description,
+    DateTime? createdAt,
+  }) async {
+    final response = _decode(
+      await _send(
+        'PATCH',
+        '$_incomes$id/',
+        body: {
+          'wallet_id': ?(walletId == null ? null : int.parse(walletId)),
+          'amount': ?amount,
+          'description': ?description,
+          'created_at': ?createdAt?.toIso8601String(),
+        },
+      ),
+      {200},
+    ) as Map<String, dynamic>;
+    return WalletIncomeRecord.fromJson(response);
+  }
+
+  Future<void> deleteIncome(int id) async {
+    _decode(await _send('DELETE', '$_incomes$id/'), {204});
+  }
+
   Future<void> transfer({
     required String sourceWalletId,
     required String destinationWalletId,
@@ -226,7 +361,7 @@ class WalletService {
         body: {
           'source_wallet_id': int.parse(sourceWalletId),
           'destination_wallet_id': int.parse(destinationWalletId),
-          if (recipientUserId != null) 'recipient_user_id': recipientUserId,
+          'recipient_user_id': ?recipientUserId,
           'sender_name': senderName,
           'recipient_name': recipientName,
           'amount': amount,

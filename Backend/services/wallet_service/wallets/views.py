@@ -5,6 +5,7 @@ from django.db.models import Q, Sum
 from rest_framework import status, viewsets
 from rest_framework.decorators import action
 from rest_framework.exceptions import ValidationError
+from rest_framework.generics import get_object_or_404
 from rest_framework.response import Response
 from rest_framework.views import APIView
 
@@ -13,7 +14,9 @@ from wallets.models import Income, LedgerEntry, Transfer, Wallet
 from wallets.serializers import (
     IncomeReadSerializer,
     IncomeSerializer,
+    IncomeUpdateSerializer,
     LedgerSerializer,
+    OpeningBalanceUpdateSerializer,
     TransferReadSerializer,
     TransferSerializer,
     WalletCreateSerializer,
@@ -137,10 +140,90 @@ class WalletViewSet(viewsets.ModelViewSet):
         entries = LedgerEntry.objects.filter(wallet=wallet, user_id=request.user.id)
         return Response(LedgerSerializer(entries, many=True).data)
 
+    @action(detail=True, methods=['patch', 'delete'], url_path=r'opening-balance/(?P<entry_id>[^/.]+)')
+    def opening_balance(self, request, pk=None, entry_id=None):
+        with transaction.atomic():
+            wallet = get_object_or_404(
+                Wallet.objects.select_for_update(),
+                pk=pk,
+                user_id=request.user.id,
+                archived=False,
+            )
+            opening = get_object_or_404(
+                LedgerEntry.objects.select_for_update(),
+                pk=entry_id,
+                wallet=wallet,
+                user_id=request.user.id,
+                kind=LedgerEntry.OPENING,
+            )
+            source_key = f'opening-reversal:{opening.pk}'
+            if request.method == 'PATCH':
+                serializer = OpeningBalanceUpdateSerializer(data=request.data, partial=True)
+                serializer.is_valid(raise_exception=True)
+                data = serializer.validated_data
+                if LedgerEntry.objects.filter(source_key=source_key).exists():
+                    raise ValidationError({'detail': 'Số dư ban đầu này đã được thay thế hoặc xóa.'})
+
+                new_name = data.get('name', wallet.name)
+                new_amount = data.get('amount', opening.amount)
+                new_created_at = data.get('created_at', wallet.created_at)
+                if new_amount != opening.amount:
+                    wallet.balance -= opening.amount
+                    wallet.save(update_fields=['balance', 'updated_at'])
+                    LedgerEntry.objects.create(
+                        wallet=wallet,
+                        user_id=request.user.id,
+                        kind=LedgerEntry.ADJUSTMENT,
+                        amount=-opening.amount,
+                        balance_after=wallet.balance,
+                        description=f'Thay thế số dư ban đầu #{opening.pk}',
+                        source_key=source_key,
+                    )
+                    wallet.balance += new_amount
+                    LedgerEntry.objects.create(
+                        wallet=wallet,
+                        user_id=request.user.id,
+                        kind=LedgerEntry.OPENING,
+                        amount=new_amount,
+                        balance_after=wallet.balance,
+                        description='So du ban dau (da cap nhat)',
+                        source_key=f'opening-edit-new:{wallet.pk}:{uuid.uuid4()}',
+                    )
+                wallet.name = new_name
+                wallet.created_at = new_created_at
+                wallet.save(update_fields=['name', 'created_at', 'balance', 'updated_at'])
+                return Response({
+                    'wallet_id': wallet.pk,
+                    'name': wallet.name,
+                    'amount': new_amount,
+                    'created_at': wallet.created_at,
+                })
+
+            source_key = f'opening-reversal:{opening.pk}'
+            if LedgerEntry.objects.filter(source_key=source_key).exists():
+                return Response(status=status.HTTP_204_NO_CONTENT)
+
+            previous_balance = wallet.balance
+            wallet.balance = 0
+            wallet.save(update_fields=['balance', 'updated_at'])
+            LedgerEntry.objects.create(
+                wallet=wallet,
+                user_id=request.user.id,
+                kind=LedgerEntry.ADJUSTMENT,
+                amount=-previous_balance,
+                balance_after=0,
+                description='Đặt lại số dư sau khi xóa số dư ban đầu',
+                source_key=source_key,
+            )
+        return Response(status=status.HTTP_204_NO_CONTENT)
+
 
 class IncomeView(APIView):
-    def get(self, request):
+    def get(self, request, pk=None):
         incomes = Income.objects.filter(user_id=request.user.id).select_related('wallet')
+        if pk is not None:
+            income = get_object_or_404(incomes, pk=pk)
+            return Response(IncomeReadSerializer(income).data)
         return Response(IncomeReadSerializer(incomes, many=True).data)
 
     def post(self, request):
@@ -191,6 +274,102 @@ class IncomeView(APIView):
             )
 
         return Response(IncomeReadSerializer(income).data, status=status.HTTP_201_CREATED)
+
+    def patch(self, request, pk=None):
+        if pk is None:
+            raise ValidationError({'detail': 'Cần chỉ định khoản thu cần sửa.'})
+        serializer = IncomeUpdateSerializer(data=request.data, partial=True)
+        serializer.is_valid(raise_exception=True)
+        data = serializer.validated_data
+
+        with transaction.atomic():
+            income = get_object_or_404(
+                Income.objects.select_for_update(),
+                pk=pk,
+                user_id=request.user.id,
+            )
+            old_wallet = Wallet.objects.select_for_update().get(pk=income.wallet_id)
+            new_wallet_id = data.get('wallet_id', income.wallet_id)
+            try:
+                new_wallet = Wallet.objects.select_for_update().get(
+                    pk=new_wallet_id,
+                    user_id=request.user.id,
+                    archived=False,
+                )
+            except Wallet.DoesNotExist:
+                raise ValidationError({'wallet_id': 'Không tìm thấy ví đang hoạt động.'})
+
+            new_amount = data.get('amount', income.amount)
+            new_description = data.get('description', income.description)
+            new_created_at = data.get('created_at', income.created_at)
+            if new_wallet.pk == old_wallet.pk:
+                delta = new_amount - income.amount
+                if delta:
+                    old_wallet.balance += delta
+                    old_wallet.save(update_fields=['balance', 'updated_at'])
+                    LedgerEntry.objects.create(
+                        wallet=old_wallet,
+                        user_id=request.user.id,
+                        kind=LedgerEntry.ADJUSTMENT,
+                        amount=delta,
+                        balance_after=old_wallet.balance,
+                        description=f'Điều chỉnh khoản thu #{income.pk}',
+                        source_key=f'income-edit:{income.pk}:{uuid.uuid4()}',
+                    )
+            else:
+                old_wallet.balance -= income.amount
+                old_wallet.save(update_fields=['balance', 'updated_at'])
+                LedgerEntry.objects.create(
+                    wallet=old_wallet,
+                    user_id=request.user.id,
+                    kind=LedgerEntry.ADJUSTMENT,
+                    amount=-income.amount,
+                    balance_after=old_wallet.balance,
+                    description=f'Chuyển khoản thu #{income.pk} sang ví khác',
+                    source_key=f'income-edit-old:{income.pk}:{uuid.uuid4()}',
+                )
+                new_wallet.balance += new_amount
+                new_wallet.save(update_fields=['balance', 'updated_at'])
+                LedgerEntry.objects.create(
+                    wallet=new_wallet,
+                    user_id=request.user.id,
+                    kind=LedgerEntry.ADJUSTMENT,
+                    amount=new_amount,
+                    balance_after=new_wallet.balance,
+                    description=f'Nhận khoản thu #{income.pk} từ ví khác',
+                    source_key=f'income-edit-new:{income.pk}:{uuid.uuid4()}',
+                )
+
+            income.wallet = new_wallet
+            income.amount = new_amount
+            income.description = new_description
+            income.created_at = new_created_at
+            income.save(update_fields=['wallet', 'amount', 'description', 'created_at'])
+        return Response(IncomeReadSerializer(income).data)
+
+    def delete(self, request, pk=None):
+        if pk is None:
+            raise ValidationError({'detail': 'Cần chỉ định khoản thu cần xóa.'})
+        with transaction.atomic():
+            income = get_object_or_404(
+                Income.objects.select_for_update(),
+                pk=pk,
+                user_id=request.user.id,
+            )
+            wallet = Wallet.objects.select_for_update().get(pk=income.wallet_id)
+            wallet.balance -= income.amount
+            wallet.save(update_fields=['balance', 'updated_at'])
+            LedgerEntry.objects.create(
+                wallet=wallet,
+                user_id=request.user.id,
+                kind=LedgerEntry.ADJUSTMENT,
+                amount=-income.amount,
+                balance_after=wallet.balance,
+                description=f'Hoàn tác khoản thu #{income.pk} đã xóa',
+                source_key=f'income-delete:{income.pk}',
+            )
+            income.delete()
+        return Response(status=status.HTTP_204_NO_CONTENT)
 
     @staticmethod
     def _ensure_same_request(income, data):

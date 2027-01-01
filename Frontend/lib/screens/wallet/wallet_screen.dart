@@ -30,6 +30,7 @@ class _WalletScreenState extends State<WalletScreen> {
   static const border = Color(0xFFEDE6DD);
   final WalletService _service = WalletService();
   List<WalletRecord> wallets = [];
+  final Set<String> _deletingWalletIds = {};
   bool _loading = true;
   String? _loadError;
   int? _accountId;
@@ -94,11 +95,39 @@ class _WalletScreenState extends State<WalletScreen> {
     }
   }
 
+  void _showProcessingStatus(String message) {
+    final messenger = ScaffoldMessenger.of(context);
+    messenger.hideCurrentSnackBar();
+    messenger.showSnackBar(
+      SnackBar(
+        duration: const Duration(minutes: 1),
+        content: Row(
+          children: [
+            const SizedBox(
+              width: 16,
+              height: 16,
+              child: CircularProgressIndicator(strokeWidth: 2, color: Colors.white),
+            ),
+            const SizedBox(width: 10),
+            Expanded(child: Text(message)),
+          ],
+        ),
+      ),
+    );
+  }
+
+  void _showFinishedStatus(String message) {
+    final messenger = ScaffoldMessenger.of(context);
+    messenger.hideCurrentSnackBar();
+    messenger.showSnackBar(SnackBar(content: Text(message)));
+  }
+
   Future<void> addWallet() async {
     final draft = await Navigator.of(context)
         .push<WalletDraft>(MaterialPageRoute(builder: (_) => const WalletCreationScreen()));
     if (draft == null || !mounted) return;
 
+    _showProcessingStatus('Đang xử lý tạo ví và ghi nhận số dư ban đầu…');
     try {
       final wallet = await _service.createWallet(
         name: draft.name,
@@ -111,11 +140,10 @@ class _WalletScreenState extends State<WalletScreen> {
       );
       if (!mounted) return;
       setState(() => wallets = [...wallets, wallet]);
-      ScaffoldMessenger.of(context).showSnackBar(const SnackBar(content: Text('Đã tạo ví thành công')));
+      _showFinishedStatus('Đã ghi nhận ví và số dư ban đầu.');
     } catch (_) {
       if (!mounted) return;
-      ScaffoldMessenger.of(context)
-          .showSnackBar(const SnackBar(content: Text('Không lưu được ví. Hãy kiểm tra kết nối rồi thử lại.')));
+      _showFinishedStatus('Không lưu được ví. Hãy kiểm tra kết nối rồi thử lại.');
     }
   }
 
@@ -131,6 +159,53 @@ class _WalletScreenState extends State<WalletScreen> {
       setState(() {
         wallets = wallets.map((item) => item.id == result.wallet!.id ? result.wallet! : item).toList();
       });
+    }
+  }
+
+  Future<void> deleteWallet(WalletRecord wallet) async {
+    if (wallet.isDefault || _deletingWalletIds.contains(wallet.id)) return;
+    final confirmed = await showDialog<bool>(
+      context: context,
+      builder: (dialogContext) => AlertDialog(
+        backgroundColor: const Color(0xFF353535),
+        title: Text(
+          'Bạn có muốn xóa ví ${wallet.name}?',
+          style: const TextStyle(color: Colors.white, fontSize: 18, fontWeight: FontWeight.w600),
+        ),
+        content: const Text(
+          'Ví sẽ bị ẩn khỏi danh sách ví đang sử dụng. Lịch sử giao dịch và dữ liệu liên quan vẫn được giữ lại.',
+          style: TextStyle(color: Colors.white70, fontSize: 14, height: 1.35),
+        ),
+        actions: [
+          TextButton(
+            onPressed: () => Navigator.pop(dialogContext, false),
+            child: const Text('HỦY', style: TextStyle(color: Color(0xFF66BB6A))),
+          ),
+          TextButton(
+            onPressed: () => Navigator.pop(dialogContext, true),
+            child: const Text(
+              'XÓA',
+              style: TextStyle(color: Color(0xFF66BB6A), fontWeight: FontWeight.w700),
+            ),
+          ),
+        ],
+      ),
+    );
+    if (confirmed != true || !mounted) return;
+
+    setState(() => _deletingWalletIds.add(wallet.id));
+    try {
+      await _service.archiveWallet(wallet.id);
+      if (!mounted) return;
+      setState(() {
+        wallets = wallets.where((item) => item.id != wallet.id).toList();
+        _deletingWalletIds.remove(wallet.id);
+      });
+      _showFinishedStatus('Đã xóa ví khỏi danh sách. Lịch sử giao dịch vẫn được giữ.');
+    } catch (_) {
+      if (!mounted) return;
+      setState(() => _deletingWalletIds.remove(wallet.id));
+      _showFinishedStatus('Không xóa được ví. Hãy thử lại.');
     }
   }
 
@@ -192,6 +267,7 @@ class _WalletScreenState extends State<WalletScreen> {
     amountController.dispose();
     noteController.dispose();
     if (data == null || !mounted) return;
+    _showProcessingStatus('Đang ghi nhận khoản thu vào ví…');
     try {
       await _service.addIncome(
         walletId: data.walletId,
@@ -200,10 +276,9 @@ class _WalletScreenState extends State<WalletScreen> {
         idempotencyKey: DateTime.now().microsecondsSinceEpoch.toString(),
       );
       await _loadWallets();
-      if (mounted) ScaffoldMessenger.of(context).showSnackBar(const SnackBar(content: Text('Đã ghi nhận khoản thu.')));
+      if (mounted) _showFinishedStatus('Khoản thu đã được ghi nhận.');
     } catch (error) {
-      if (mounted)
-        ScaffoldMessenger.of(context).showSnackBar(SnackBar(content: Text('Không ghi được khoản thu: $error')));
+      if (mounted) _showFinishedStatus('Không ghi được khoản thu: $error');
     }
   }
 
@@ -708,6 +783,16 @@ class _WalletScreenState extends State<WalletScreen> {
           Text(
             '${money(item.balance)} đ',
             style: const TextStyle(fontFamily: AppFonts.mono, fontWeight: FontWeight.bold),
+          ),
+          IconButton(
+            visualDensity: VisualDensity.compact,
+            constraints: const BoxConstraints.tightFor(width: 34, height: 34),
+            padding: EdgeInsets.zero,
+            tooltip: item.isDefault ? 'Không thể xóa ví mặc định' : 'Xóa ví',
+            onPressed: item.isDefault || _deletingWalletIds.contains(item.id) ? null : () => deleteWallet(item),
+            icon: _deletingWalletIds.contains(item.id)
+                ? const SizedBox(width: 18, height: 18, child: CircularProgressIndicator(strokeWidth: 2))
+                : const Icon(Icons.delete_outline, color: red, size: 19),
           ),
           if (_accountId != null &&
               item.isDemoConnection &&

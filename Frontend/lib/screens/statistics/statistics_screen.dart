@@ -9,6 +9,7 @@ import '../../models/report_summary.dart';
 import '../../services/api_exception.dart';
 import '../../services/expense_service.dart';
 import '../../services/report_service.dart';
+import '../../services/wallet_service.dart';
 
 class StatisticsScreen extends StatefulWidget {
   const StatisticsScreen({super.key});
@@ -32,11 +33,15 @@ class _StatisticsScreenState extends State<StatisticsScreen> {
 
   final _service = ReportService();
   final _expenseService = ExpenseService();
+  final _walletService = WalletService();
   final Map<String, Future<String>> _imageUrlCache = {};
   String _period = 'month';
   DateTime _selectedDate = DateTime.now();
   ReportSummary? _summary;
   List<ExpenseEntry> _expenseReceipts = [];
+  double _monthIncomeTotal = 0;
+  double _monthOpeningBalanceTotal = 0;
+  int? _touchedMonthIndex;
   bool _loading = true;
   String? _error;
 
@@ -54,11 +59,30 @@ class _StatisticsScreenState extends State<StatisticsScreen> {
     try {
       final summaryFuture = _service.getSummary(period: _period, date: _selectedDate);
       final receiptsFuture = _loadExpenseReceipts().catchError((_) => <ExpenseEntry>[]);
-      final results = await Future.wait([summaryFuture, receiptsFuture]);
+      final incomesFuture = _period == 'month'
+          ? _walletService.getIncomes().catchError((_) => <WalletIncomeRecord>[])
+          : Future.value(<WalletIncomeRecord>[]);
+      final openingBalancesFuture = _period == 'month'
+          ? _walletService.getOpeningBalances().catchError((_) => <WalletOpeningRecord>[])
+          : Future.value(<WalletOpeningRecord>[]);
+      final results = await Future.wait([summaryFuture, receiptsFuture, incomesFuture, openingBalancesFuture]);
       if (!mounted) return;
+      final start = DateTime(_selectedDate.year, _selectedDate.month);
+      final end = DateTime(_selectedDate.year, _selectedDate.month + 1);
+      final incomes = results[2] as List<WalletIncomeRecord>;
+      final openingBalances = results[3] as List<WalletOpeningRecord>;
+      final monthIncome = incomes
+          .where((income) => !income.createdAt.isBefore(start) && income.createdAt.isBefore(end))
+          .fold<double>(0, (total, income) => total + income.amount);
+      final monthOpeningBalance = openingBalances
+          .where((opening) => !opening.createdAt.isBefore(start) && opening.createdAt.isBefore(end))
+          .fold<double>(0, (total, opening) => total + opening.amount);
       setState(() {
         _summary = results[0] as ReportSummary;
         _expenseReceipts = results[1] as List<ExpenseEntry>;
+        _monthIncomeTotal = monthIncome;
+        _monthOpeningBalanceTotal = monthOpeningBalance;
+        _touchedMonthIndex = null;
         _loading = false;
       });
     } on ApiException catch (error) {
@@ -91,12 +115,16 @@ class _StatisticsScreenState extends State<StatisticsScreen> {
   }
 
   void _selectPeriod(String value) {
-    setState(() => _period = value);
+    setState(() {
+      _period = value;
+      _touchedMonthIndex = null;
+    });
     _load();
   }
 
   void _changeDate(int direction) {
     setState(() {
+      _touchedMonthIndex = null;
       _selectedDate = switch (_period) {
         'day' => _selectedDate.add(Duration(days: direction)),
         'week' => _selectedDate.add(Duration(days: 7 * direction)),
@@ -139,6 +167,7 @@ class _StatisticsScreenState extends State<StatisticsScreen> {
           _dateNavigator(),
           const SizedBox(height: 20),
           _totalCard(summary),
+          if (_period == 'month') ...[const SizedBox(height: 14), _netIncomeCard(summary.total)],
           const SizedBox(height: 18),
           _categoryCard(summary),
           const SizedBox(height: 18),
@@ -310,6 +339,93 @@ class _StatisticsScreenState extends State<StatisticsScreen> {
               ),
             ],
           ),
+        ],
+      ),
+    );
+  }
+
+  Widget _netIncomeCard(double expenseTotal) {
+    final moneyInTotal = _monthIncomeTotal + _monthOpeningBalanceTotal;
+    final net = moneyInTotal - expenseTotal;
+    final maximum = math.max(moneyInTotal, expenseTotal);
+
+    Widget flow(String label, double amount, Color color) {
+      final progress = maximum <= 0 ? 0.0 : (amount / maximum).clamp(0.0, 1.0).toDouble();
+      return Padding(
+        padding: const EdgeInsets.only(top: 10),
+        child: Column(
+          crossAxisAlignment: CrossAxisAlignment.start,
+          children: [
+            Text(
+              _money(amount),
+              style: TextStyle(fontFamily: AppFonts.mono, fontSize: 12, color: color, fontWeight: FontWeight.w700),
+            ),
+            const SizedBox(height: 4),
+            ClipRRect(
+              borderRadius: BorderRadius.circular(5),
+              child: SizedBox(
+                height: 20,
+                child: Stack(
+                  fit: StackFit.expand,
+                  children: [
+                    const ColoredBox(color: Color(0xFFECE5DF)),
+                    FractionallySizedBox(
+                      alignment: Alignment.centerLeft,
+                      widthFactor: progress,
+                      child: DecoratedBox(
+                        decoration: BoxDecoration(color: color, borderRadius: BorderRadius.circular(5)),
+                      ),
+                    ),
+                    Align(
+                      alignment: Alignment.centerLeft,
+                      child: Padding(
+                        padding: const EdgeInsets.symmetric(horizontal: 8),
+                        child: Text(
+                          label,
+                          style: TextStyle(
+                            fontSize: 11,
+                            fontWeight: FontWeight.w600,
+                            color: progress > 0.25 ? Colors.white : AppColors.textSecondary,
+                          ),
+                        ),
+                      ),
+                    ),
+                  ],
+                ),
+              ),
+            ),
+          ],
+        ),
+      );
+    }
+
+    return _card(
+      child: Column(
+        crossAxisAlignment: CrossAxisAlignment.start,
+        children: [
+          Row(
+            children: [
+              const Expanded(
+                child: Text('Thu nhập ròng', style: TextStyle(fontSize: 17, fontWeight: FontWeight.w700)),
+              ),
+              Tooltip(
+                message: 'Tiền vào gồm khoản thu và số dư ban đầu của ví mới tạo trong tháng, trừ tổng khoản chi.',
+                child: Icon(Icons.info_outline, size: 17, color: AppColors.textSecondary),
+              ),
+            ],
+          ),
+          const SizedBox(height: 3),
+          Text(
+            '${net >= 0 ? '+' : '-'}${_money(net.abs())}',
+            style: TextStyle(
+              fontFamily: AppFonts.mono,
+              fontSize: 20,
+              fontWeight: FontWeight.w700,
+              color: net >= 0 ? const Color(0xFF39804D) : AppColors.primary,
+            ),
+          ),
+          flow('Khoản thu + số dư ví mới', moneyInTotal, const Color(0xFF5C7F93)),
+          flow('Khoản chi', expenseTotal, AppColors.primary),
         ],
       ),
     );
@@ -575,17 +691,80 @@ class _StatisticsScreenState extends State<StatisticsScreen> {
           if (bars.isEmpty || maxValue == 0)
             const _EmptyChart(message: 'Chưa có dữ liệu theo ngày.')
           else
-            SizedBox(
-              height: 196,
-              width: double.infinity,
-              child: CustomPaint(
-                painter: _DailySpendingChartPainter(
-                  bars: bars,
-                  maxY: _chartMaximum(maxValue),
-                  peakIndex: peakIndex,
-                  period: _period,
-                ),
-              ),
+            LayoutBuilder(
+              builder: (context, constraints) {
+                final chartWidth = constraints.maxWidth;
+                final selectedIndex = _period == 'month' ? _touchedMonthIndex : null;
+                final plotWidth = math.max(1.0, chartWidth - 57);
+                final centerX = selectedIndex == null ? 0.0 : 4 + plotWidth * (selectedIndex + 0.5) / bars.length;
+                final tooltipLeft = selectedIndex == null
+                    ? 0.0
+                    : (centerX - 85).clamp(0.0, math.max(0.0, chartWidth - 174)).toDouble();
+                return SizedBox(
+                  height: 196,
+                  width: double.infinity,
+                  child: GestureDetector(
+                    behavior: HitTestBehavior.opaque,
+                    onTapDown: _period == 'month'
+                        ? (details) => _selectChartDay(details.localPosition.dx, chartWidth, bars.length)
+                        : null,
+                    onPanDown: _period == 'month'
+                        ? (details) => _selectChartDay(details.localPosition.dx, chartWidth, bars.length)
+                        : null,
+                    onPanUpdate: _period == 'month'
+                        ? (details) => _selectChartDay(details.localPosition.dx, chartWidth, bars.length)
+                        : null,
+                    child: Stack(
+                      children: [
+                        Positioned.fill(
+                          child: CustomPaint(
+                            painter: _DailySpendingChartPainter(
+                              bars: bars,
+                              maxY: _chartMaximum(maxValue),
+                              peakIndex: peakIndex,
+                              period: _period,
+                              selectedIndex: selectedIndex,
+                            ),
+                          ),
+                        ),
+                        if (selectedIndex != null)
+                          Positioned(
+                            left: tooltipLeft,
+                            top: 0,
+                            child: IgnorePointer(
+                              child: Container(
+                                constraints: const BoxConstraints(maxWidth: 174),
+                                padding: const EdgeInsets.symmetric(horizontal: 9, vertical: 6),
+                                decoration: BoxDecoration(
+                                  color: const Color(0xFF393634).withValues(alpha: 0.92),
+                                  borderRadius: BorderRadius.circular(5),
+                                  boxShadow: const [BoxShadow(color: Color(0x18000000), blurRadius: 5)],
+                                ),
+                                child: Text.rich(
+                                  TextSpan(
+                                    children: [
+                                      TextSpan(
+                                        text: '${bars[selectedIndex].dateLabel}/${_selectedDate.year}: ',
+                                        style: const TextStyle(color: Colors.white),
+                                      ),
+                                      TextSpan(
+                                        text: _money(bars[selectedIndex].amount).replaceAll('₫', 'đ'),
+                                        style: const TextStyle(color: Color(0xFFFF8170), fontWeight: FontWeight.w700),
+                                      ),
+                                    ],
+                                  ),
+                                  maxLines: 1,
+                                  overflow: TextOverflow.ellipsis,
+                                  style: const TextStyle(fontFamily: AppFonts.mono, fontSize: 9),
+                                ),
+                              ),
+                            ),
+                          ),
+                      ],
+                    ),
+                  ),
+                );
+              },
             ),
           const SizedBox(height: 10),
           Container(
@@ -650,6 +829,15 @@ class _StatisticsScreenState extends State<StatisticsScreen> {
         ],
       ),
     );
+  }
+
+  void _selectChartDay(double localX, double width, int barCount) {
+    if (barCount == 0 || width <= 57) return;
+    const plotLeft = 4.0;
+    final plotWidth = width - 57;
+    final index = ((localX - plotLeft) / (plotWidth / barCount)).floor().clamp(0, barCount - 1);
+    if (_touchedMonthIndex == index) return;
+    setState(() => _touchedMonthIndex = index);
   }
 
   Widget _receiptsCard() => _card(
@@ -941,12 +1129,14 @@ class _DailySpendingChartPainter extends CustomPainter {
     required this.maxY,
     required this.peakIndex,
     required this.period,
+    this.selectedIndex,
   });
 
   final List<_ChartPoint> bars;
   final double maxY;
   final int peakIndex;
   final String period;
+  final int? selectedIndex;
 
   @override
   void paint(Canvas canvas, Size size) {
@@ -1024,6 +1214,29 @@ class _DailySpendingChartPainter extends CustomPainter {
         final labelX = (centerX - labelPainter.width / 2).clamp(left, plotRight - labelPainter.width).toDouble();
         labelPainter.paint(canvas, Offset(labelX, math.max(0, barTop - labelPainter.height - 5)));
       }
+    }
+
+    if (selectedIndex != null && selectedIndex! >= 0 && selectedIndex! < bars.length) {
+      final index = selectedIndex!;
+      final centerX = left + groupWidth * (index + 0.5);
+      final amount = bars[index].amount;
+      final markerY = amount <= 0 ? plotBottom : plotBottom - (amount / maxY).clamp(0.0, 1.0).toDouble() * plotHeight;
+      canvas.drawLine(
+        Offset(centerX, top),
+        Offset(centerX, plotBottom),
+        Paint()
+          ..color = const Color(0xFF635E56).withValues(alpha: 0.72)
+          ..strokeWidth = 1,
+      );
+      canvas.drawCircle(Offset(centerX, markerY), 4.2, Paint()..color = Colors.white);
+      canvas.drawCircle(
+        Offset(centerX, markerY),
+        3,
+        Paint()
+          ..color = const Color(0xFFB92F1D)
+          ..style = PaintingStyle.stroke
+          ..strokeWidth = 1.5,
+      );
     }
 
     for (final index in _labelIndexes(groupWidth)) {

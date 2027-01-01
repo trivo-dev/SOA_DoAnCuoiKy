@@ -122,11 +122,40 @@ def budget_spent(budget):
     return rows.aggregate(total=Sum('amount'))['total'] or ZERO
 
 
+def carry_forward_total_budget(user_id, month):
+    """Create this month's total budget from the latest earlier total budget."""
+    month = month.replace(day=1)
+    current = Budget.objects.filter(user_id=user_id, month=month, category_id='').first()
+    if current is not None:
+        return current, False
+
+    previous = Budget.objects.filter(
+        user_id=user_id,
+        month__lt=month,
+        category_id='',
+    ).order_by('-month').first()
+    if previous is None:
+        return None, False
+
+    return Budget.objects.get_or_create(
+        user_id=user_id,
+        month=month,
+        category_id='',
+        defaults={
+            'category_name': previous.category_name,
+            'limit_amount': previous.limit_amount,
+        },
+    )
+
+
 def check_budget_alerts(user_id, old=None, new=None, *, new_expense=False):
     affected = set()
     for item in (old, new):
         if item:
             month = item['day'].replace(day=1)
+            # Keep the monthly budget active even when the user has not opened
+            # the budget screen yet in the new month.
+            carry_forward_total_budget(user_id, month)
             affected.update(Budget.objects.filter(user_id=user_id, month=month).values_list('id', flat=True))
     for budget in Budget.objects.select_for_update().filter(id__in=affected):
         spent = budget_spent(budget)
