@@ -1,4 +1,5 @@
 """Phản hồi có nguồn và các câu trả lời cục bộ của Snapie."""
+from chat.answer_text import clean_answer, context_text
 from chat.routing import Intent
 
 NO_INFORMATION_ANSWER = (
@@ -27,8 +28,10 @@ def response(answer, chunks=()):
 
 
 def excerpt(chunk, *, missing_key=False):
-    body = chunk.content.split('Nguồn tham khảo', 1)[0].strip()
+    body = clean_answer(context_text(chunk))
+    if not body:
+        return response(UNAVAILABLE)
     if len(body) > 480:
         body = body[:480].rsplit(' ', 1)[0] + '…'
-    label = '[Dữ liệu mẫu] ' if missing_key else 'AI đang tạm gián đoạn. '
-    return response(label + 'Trích từ tài liệu ExpenseSnap\n' + body, [chunk])
+    label = '[Dữ liệu mẫu] ' if missing_key else 'AI đang tạm gián đoạn.\n'
+    return response(label + body, [chunk])

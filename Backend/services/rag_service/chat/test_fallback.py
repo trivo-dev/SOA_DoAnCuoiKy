@@ -56,7 +56,8 @@ class FallbackTests(TestCase):
     def test_invalid_response_does_not_leak_provider_body(self):
         self.post.side_effect = [Mock(status_code=200, **{'json.return_value': {'error': 'body ignored'}})]
         result = self.ask()
-        self.assertIn('Trích', result['answer'])
+        self.assertIn(self.row.content, result['answer'])
+        self.assertNotIn('Trích từ tài liệu', result['answer'])
         self.assertNotIn('body ignored', str(result))
         self.assertEqual(self.trace['generation_calls'], 1)
 
@@ -73,7 +74,8 @@ class FallbackTests(TestCase):
                 self.post.side_effect = [error] * 3
                 result = self.ask()
                 self.assertIn(self.row.content, result['answer'])
-                self.assertIn('Trích', result['answer'])
+                self.assertTrue(result['answer'].startswith('AI đang tạm gián đoạn.'))
+                self.assertNotIn('Trích từ tài liệu', result['answer'])
                 self.assertEqual(result['sources'][0]['source'], self.row.source)
                 self.assertEqual(self.trace['generation_calls'], 3)
                 self.assertEqual(self.sleep.call_count, 2)
