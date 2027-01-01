@@ -34,6 +34,7 @@ class _ReceiptCaptureScreenState extends State<ReceiptCaptureScreen> with Widget
 
   List<CameraDescription> _cameras = [];
   CameraController? _controller;
+  Future<void>? _controllerDisposeFuture;
   int _cameraIndex = 0;
   bool _isInitializing = true;
   bool _isTakingPicture = false;
@@ -73,10 +74,12 @@ class _ReceiptCaptureScreenState extends State<ReceiptCaptureScreen> with Widget
     final controller = _controller;
     if (state == AppLifecycleState.inactive && controller != null && controller.value.isInitialized) {
       _controller = null;
-      controller.dispose();
+      _controllerDisposeFuture = controller.dispose();
       setState(() {});
     } else if (state == AppLifecycleState.resumed && _controller == null && _cameras.isNotEmpty) {
-      _startController(_cameras[_cameraIndex]);
+      // The permission prompt causes an inactive/resumed cycle while initialize() is still pending.
+      // Do not open a second controller for the same camera.
+      if (!_isInitializing) _startController(_cameras[_cameraIndex]);
     }
   }
 
@@ -106,6 +109,13 @@ class _ReceiptCaptureScreenState extends State<ReceiptCaptureScreen> with Widget
   }
 
   Future<void> _startController(CameraDescription camera) async {
+    // Wait for the previous camera instance to release the hardware before reopening it.
+    final release = _controllerDisposeFuture;
+    if (release != null) {
+      await release;
+      if (identical(_controllerDisposeFuture, release)) _controllerDisposeFuture = null;
+      if (!mounted) return;
+    }
     final controller = CameraController(camera, ResolutionPreset.high, enableAudio: false);
     setState(() => _isInitializing = true);
     try {

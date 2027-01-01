@@ -10,6 +10,7 @@ from django.core.cache import cache
 from django.db.models import Count, Max
 
 from chat import evidence, gemini, personal, prompts, retrieval
+from chat.answer_text import clean_answer
 from chat.models import DocumentChunk
 from chat.prompts import NO_INFORMATION, SYSTEM_PROMPT
 from chat.responses import LOCAL, NO_INFORMATION_ANSWER, PERSONAL_UNAVAILABLE, UNAVAILABLE, excerpt, response
@@ -17,7 +18,7 @@ from chat.routing import Intent, route
 from soa_common.messaging.context import request_id_var
 
 logger = logging.getLogger(__name__)
-GAP = 'Tài liệu hiện có chưa đủ để trả lời câu này. Snapie chưa có dữ liệu thị trường theo thời gian thực.'
+GAP = 'Snapie chưa có dữ liệu thị trường theo thời gian thực để trả lời chính xác câu này.'
 
 
 def search(question):
@@ -35,7 +36,7 @@ def _cache_key(question):
               settings.RAG_ENABLE_ROUTER, settings.RAG_TOP_K, settings.RAG_CANDIDATES,
               settings.RAG_LOCAL_MIN_SCORE, settings.RAG_MIN_SCORE, settings.RAG_RRF_K)
     raw = f"{config}|{version['last']}|{version['total']}|{normalized}"
-    return f'chat-answer:{hashlib.sha256(raw.encode()).hexdigest()}'
+    return f'chat-answer:v2:{hashlib.sha256(raw.encode()).hexdigest()}'
 
 
 def _fallback(trace, reason, message):
@@ -46,6 +47,9 @@ def _fallback(trace, reason, message):
 def _generate(query, chunks, trace, deadline):
     start = time.monotonic()
     prompt = prompts.build(query.original_query, chunks)
+    if not prompt:
+        trace['answerability_status'] = 'INSUFFICIENT_CONTEXT'
+        return _fallback(trace, 'insufficient_context', NO_INFORMATION_ANSWER)
 
     def generate(timeout):
         trace['generation_called'] = True
@@ -53,8 +57,9 @@ def _generate(query, chunks, trace, deadline):
         return gemini.generate(SYSTEM_PROMPT, prompt, timeout=timeout)
 
     try:
-        text = gemini.retry(generate, deadline, gemini.GENERATE_TIMEOUT_SECONDS, settings.RAG_MAX_RETRIES)
-        if NO_INFORMATION in text:
+        generated = gemini.retry(generate, deadline, gemini.GENERATE_TIMEOUT_SECONDS, settings.RAG_MAX_RETRIES)
+        text = clean_answer(generated)
+        if not text or NO_INFORMATION in text:
             trace['answerability_status'] = 'INSUFFICIENT_CONTEXT'
             return _fallback(trace, 'insufficient_context', NO_INFORMATION_ANSWER)
         return response(text, chunks)

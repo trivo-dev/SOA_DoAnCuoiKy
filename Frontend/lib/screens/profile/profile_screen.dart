@@ -1,8 +1,15 @@
+import 'dart:convert';
+import 'dart:typed_data';
+
 import 'package:flutter/material.dart';
 import 'package:firebase_auth/firebase_auth.dart';
+import 'package:share_plus/share_plus.dart';
 
 import '../../core/theme/app_theme.dart';
+import '../../models/expense.dart';
+import '../../services/expense_service.dart';
 import '../../services/login_service.dart';
+import '../../services/receipt_service.dart';
 import 'edit_personal_info_screen.dart';
 import 'security_screen.dart';
 import '../login/login_screen.dart';
@@ -12,6 +19,8 @@ import '../home/home_screen.dart';
 import '../reminder_settings/reminder_settings_screen.dart';
 import '../wallet/wallet_screen.dart';
 import '../budget/budget_screen.dart';
+
+enum _ExportPeriod { day, week, month }
 
 class ProfileScreen extends StatefulWidget {
   const ProfileScreen({super.key});
@@ -28,6 +37,7 @@ class _ProfileScreenState extends State<ProfileScreen> {
   static const line = Color(0xFFECE5DF);
 
   bool _loggingOut = false;
+  bool _exportingReceipts = false;
 
   Future<void> _editPersonalInfo() async {
     final updated = await Navigator.of(context)
@@ -54,6 +64,182 @@ class _ProfileScreenState extends State<ProfileScreen> {
 
   void _openBudget() {
     Navigator.of(context).push(MaterialPageRoute<void>(builder: (_) => const BudgetScreen()));
+  }
+
+  DateTime _dateOnly(DateTime date) => DateTime(date.year, date.month, date.day);
+
+  String _formatDate(DateTime date) =>
+      '${date.day.toString().padLeft(2, '0')}/${date.month.toString().padLeft(2, '0')}/${date.year}';
+
+  String _periodLabel(_ExportPeriod period, DateTime date) => switch (period) {
+    _ExportPeriod.day => 'Ngày ${_formatDate(date)}',
+    _ExportPeriod.week => () {
+      final monday = _dateOnly(date).subtract(Duration(days: date.weekday - 1));
+      final sunday = monday.add(const Duration(days: 6));
+      return 'Tuần ${_formatDate(monday)} – ${_formatDate(sunday)}';
+    }(),
+    _ExportPeriod.month => 'Tháng ${date.month.toString().padLeft(2, '0')}/${date.year}',
+  };
+
+  Future<({_ExportPeriod period, DateTime date})?> _chooseExportPeriod() async {
+    var period = _ExportPeriod.month;
+    var date = DateTime.now();
+    return showDialog<({_ExportPeriod period, DateTime date})>(
+      context: context,
+      builder: (dialogContext) => StatefulBuilder(
+        builder: (context, refresh) => AlertDialog(
+          title: const Text('Chọn kỳ xuất dữ liệu'),
+          content: Column(
+            mainAxisSize: MainAxisSize.min,
+            crossAxisAlignment: CrossAxisAlignment.stretch,
+            children: [
+              DropdownButton<_ExportPeriod>(
+                value: period,
+                isExpanded: true,
+                items: const [
+                  DropdownMenuItem(value: _ExportPeriod.day, child: Text('Theo ngày')),
+                  DropdownMenuItem(value: _ExportPeriod.week, child: Text('Theo tuần')),
+                  DropdownMenuItem(value: _ExportPeriod.month, child: Text('Theo tháng')),
+                ],
+                onChanged: (value) {
+                  if (value != null) refresh(() => period = value);
+                },
+              ),
+              const SizedBox(height: 8),
+              OutlinedButton.icon(
+                onPressed: () async {
+                  final picked = await showDatePicker(
+                    context: dialogContext,
+                    initialDate: date,
+                    firstDate: DateTime(2000),
+                    lastDate: DateTime(2100),
+                  );
+                  if (picked != null) refresh(() => date = picked);
+                },
+                icon: const Icon(Icons.calendar_month_outlined),
+                label: Text(_periodLabel(period, date)),
+              ),
+              const SizedBox(height: 6),
+              const Text('Chọn một ngày bất kỳ trong tuần hoặc tháng cần xuất.'),
+            ],
+          ),
+          actions: [
+            TextButton(onPressed: () => Navigator.pop(dialogContext), child: const Text('Hủy')),
+            FilledButton(
+              onPressed: () => Navigator.pop(dialogContext, (period: period, date: date)),
+              child: const Text('Xuất CSV'),
+            ),
+          ],
+        ),
+      ),
+    );
+  }
+
+  Future<void> _exportReceiptData() async {
+    if (_exportingReceipts) return;
+    final selection = await _chooseExportPeriod();
+    if (selection == null || !mounted) return;
+
+    final DateTime from;
+    final DateTime untilExclusive;
+    switch (selection.period) {
+      case _ExportPeriod.day:
+        from = _dateOnly(selection.date);
+        untilExclusive = from.add(const Duration(days: 1));
+      case _ExportPeriod.week:
+        from = _dateOnly(selection.date).subtract(Duration(days: selection.date.weekday - 1));
+        untilExclusive = from.add(const Duration(days: 7));
+      case _ExportPeriod.month:
+        from = DateTime(selection.date.year, selection.date.month);
+        untilExclusive = DateTime(selection.date.year, selection.date.month + 1);
+    }
+    final to = untilExclusive.subtract(const Duration(days: 1));
+
+    setState(() => _exportingReceipts = true);
+    try {
+      final allReceipts = await ReceiptService().listReceipts();
+      final receipts = allReceipts.where((receipt) {
+        final savedDate = _dateOnly(receipt.createdAt.toLocal());
+        return !savedDate.isBefore(from) && savedDate.isBefore(untilExclusive);
+      }).toList();
+      final expenses = <ExpenseEntry>[];
+      var page = 1;
+      while (true) {
+        final result = await ExpenseService().listExpenses(page: page, from: from, to: to);
+        expenses.addAll(result.items);
+        if (!result.hasNext) break;
+        page++;
+      }
+      if (!mounted) return;
+      if (receipts.isEmpty && expenses.isEmpty) {
+        ScaffoldMessenger.of(context).showSnackBar(
+          SnackBar(
+            content: Text('Không có hóa đơn hoặc khoản chi trong ${_periodLabel(selection.period, selection.date)}.'),
+          ),
+        );
+        return;
+      }
+
+      String csvCell(String value) => '"${value.replaceAll('"', '""')}"';
+      final rows = <List<String>>[
+        [
+          'Loại dữ liệu',
+          'Mã',
+          'Ngày',
+          'Danh mục',
+          'Số tiền (VND)',
+          'Nơi bán',
+          'Ghi chú',
+          'ID ví',
+          'Trạng thái',
+          'Đường dẫn ảnh hóa đơn',
+        ],
+        for (final expense in expenses)
+          [
+            'Khoản chi',
+            expense.id.toString(),
+            expense.spentAt.toIso8601String(),
+            expense.categoryName,
+            expense.amount.toString(),
+            expense.merchant,
+            expense.note,
+            expense.walletId.toString(),
+            expense.status,
+            expense.receiptImagePath,
+          ],
+        for (final receipt in receipts)
+          [
+            'Ảnh hóa đơn đã lưu',
+            receipt.id.toString(),
+            receipt.createdAt.toLocal().toIso8601String(),
+            '',
+            '',
+            '',
+            '',
+            '',
+            '',
+            receipt.imageUrl,
+          ],
+      ];
+      final csv = '\uFEFF${rows.map((row) => row.map(csvCell).join(',')).join('\r\n')}';
+      final fromLabel = '${from.year}${from.month.toString().padLeft(2, '0')}${from.day.toString().padLeft(2, '0')}';
+      final toLabel = '${to.year}${to.month.toString().padLeft(2, '0')}${to.day.toString().padLeft(2, '0')}';
+      final filename = 'expensesnap_${selection.period.name}_${fromLabel}_$toLabel.csv';
+      await SharePlus.instance.share(
+        ShareParams(
+          files: [XFile.fromData(Uint8List.fromList(utf8.encode(csv)), name: filename, mimeType: 'text/csv')],
+          fileNameOverrides: [filename],
+          subject: 'Dữ liệu hóa đơn ExpenseSnap: ${_periodLabel(selection.period, selection.date)}',
+          text: 'Dữ liệu hóa đơn và khoản chi dạng CSV, có thể mở bằng Excel.',
+        ),
+      );
+    } catch (error) {
+      if (mounted) {
+        ScaffoldMessenger.of(context).showSnackBar(SnackBar(content: Text('Không xuất được dữ liệu hóa đơn: $error')));
+      }
+    } finally {
+      if (mounted) setState(() => _exportingReceipts = false);
+    }
   }
 
   void _comingSoon() {
@@ -365,6 +551,8 @@ class _ProfileScreenState extends State<ProfileScreen> {
             Icons.cloud_download_outlined,
             'Xuất dữ liệu hóa đơn',
             subtitle: 'Định dạng bảng tính Excel / CSV',
+            onTap: _exportReceiptData,
+            trailing: _exportingReceipts ? 'Đang xuất…' : null,
           ),
           _settingItem(Icons.category_outlined, 'Đổi hạn mức chi tiêu', onTap: _openBudget),
           _settingItem(Icons.lock_outline, 'Đổi mật khẩu', onTap: _openSecurity),
@@ -467,16 +655,10 @@ class _ProfileScreenState extends State<ProfileScreen> {
             _navItem(
               Icons.account_balance_wallet_outlined,
               'Giao dịch',
-              () => Navigator.of(context).push(
-                MaterialPageRoute(builder: (_) => const ExpenseListScreen()),
-              ),
+              () => Navigator.of(context).push(MaterialPageRoute(builder: (_) => const ExpenseListScreen())),
             ),
             _cameraNav(),
-            _navItem(
-              Icons.bar_chart_outlined,
-              'Thống kê',
-              _openStatisticsTab,
-            ),
+            _navItem(Icons.bar_chart_outlined, 'Thống kê', _openStatisticsTab),
             _navItem(Icons.person, 'Cá nhân', () {}, selected: true),
           ],
         ),
@@ -512,17 +694,15 @@ class _ProfileScreenState extends State<ProfileScreen> {
   void _openStatisticsTab() {
     final navigator = Navigator.of(context);
     navigator.popUntil((route) => route.isFirst);
-    navigator.pushReplacement(
-      MaterialPageRoute<void>(
-        builder: (_) => const HomeScreen(initialSelectedIndex: 3),
-      ),
-    );
+    navigator.pushReplacement(MaterialPageRoute<void>(builder: (_) => const HomeScreen(initialSelectedIndex: 3)));
   }
 
   Widget _cameraNav() {
     return Expanded(
       child: InkWell(
-        onTap: () { Navigator.of(context).push(MaterialPageRoute(builder: (_) => const ReceiptCaptureScreen())); },
+        onTap: () {
+          Navigator.of(context).push(MaterialPageRoute(builder: (_) => const ReceiptCaptureScreen()));
+        },
         child: Column(
           mainAxisSize: MainAxisSize.min,
           children: [
