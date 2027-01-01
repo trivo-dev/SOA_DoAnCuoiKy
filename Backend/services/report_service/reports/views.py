@@ -7,7 +7,7 @@ from rest_framework.exceptions import ValidationError
 from rest_framework.response import Response
 from rest_framework.views import APIView
 
-from reports.aggregation import check_budget_alerts, summary_for
+from reports.aggregation import carry_forward_total_budget, check_budget_alerts, summary_for
 from reports.models import Budget, BudgetAlertSent
 from reports.serializers import BudgetSerializer, SummarySerializer
 
@@ -36,6 +36,13 @@ class BudgetViewSet(viewsets.ModelViewSet):
                 first_day = date.fromisoformat(f'{month}-01') if len(month) == 7 else date.fromisoformat(month)
             except ValueError as error:
                 raise ValidationError({'month': 'Tháng phải theo định dạng YYYY-MM.'}) from error
+            with transaction.atomic():
+                budget, created = carry_forward_total_budget(
+                    self.request.user.id,
+                    first_day.replace(day=1),
+                )
+                if created:
+                    check_budget_alerts(budget.user_id, new={'day': budget.month})
             queryset = queryset.filter(month=first_day.replace(day=1))
         return queryset
 

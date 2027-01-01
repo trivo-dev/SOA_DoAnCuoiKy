@@ -31,6 +31,29 @@ class IncomeSerializer(serializers.Serializer):
     idempotency_key = serializers.CharField(max_length=100, allow_blank=False)
 
 
+class IncomeUpdateSerializer(serializers.Serializer):
+    wallet_id = serializers.IntegerField(min_value=1, required=False)
+    amount = serializers.IntegerField(min_value=1, required=False)
+    description = serializers.CharField(max_length=240, allow_blank=True, required=False)
+    created_at = serializers.DateTimeField(required=False)
+
+    def validate(self, attrs):
+        if not attrs:
+            raise serializers.ValidationError('Cần có ít nhất một thông tin để cập nhật.')
+        return attrs
+
+
+class OpeningBalanceUpdateSerializer(serializers.Serializer):
+    name = serializers.CharField(max_length=100, required=False, allow_blank=False)
+    amount = serializers.IntegerField(min_value=1, required=False)
+    created_at = serializers.DateTimeField(required=False)
+
+    def validate(self, attrs):
+        if not attrs:
+            raise serializers.ValidationError('Cần có ít nhất một thông tin để cập nhật.')
+        return attrs
+
+
 class IncomeReadSerializer(serializers.ModelSerializer):
     wallet_id = serializers.IntegerField(read_only=True)
 
@@ -55,7 +78,7 @@ class LedgerSerializer(serializers.ModelSerializer):
 
     class Meta:
         model = LedgerEntry
-        fields = ['id', 'wallet_id', 'kind', 'amount', 'balance_after', 'description', 'transfer_id', 'created_at']
+        fields = ['id', 'wallet_id', 'kind', 'amount', 'balance_after', 'description', 'transfer_id', 'source_key', 'created_at']
 
 
 class TransferReadSerializer(serializers.ModelSerializer):
